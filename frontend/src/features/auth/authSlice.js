@@ -27,7 +27,7 @@ export const login = createAsyncThunk(
   },
 );
 
-// Get current logged-in user
+// Restore existing session
 export const fetchCurrentUser = createAsyncThunk(
   "auth/fetchCurrentUser",
   async (_, { rejectWithValue }) => {
@@ -73,7 +73,6 @@ const authSlice = createSlice({
 
   extraReducers: (builder) => {
     builder
-
       // Registration
       .addCase(register.pending, (state) => {
         state.loading = true;
@@ -106,7 +105,7 @@ const authSlice = createSlice({
         state.error = action.payload;
       })
 
-      // Restore existing session
+      // Restore session
       .addCase(fetchCurrentUser.pending, (state) => {
         state.loading = true;
       })
@@ -136,7 +135,7 @@ const authSlice = createSlice({
       })
       .addCase(logout.rejected, (state, action) => {
         state.loading = false;
-        state.error = action.payload;
+        state.error = action.payload || "Logout failed. Please try again.";
       });
   },
 });

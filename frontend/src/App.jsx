@@ -1,12 +1,39 @@
 import { useEffect, useState } from "react";
-import { Gavel, ShieldCheck, Zap, RefreshCw, Server } from "lucide-react";
+import { useDispatch, useSelector } from "react-redux";
+import {
+  Gavel,
+  ShieldCheck,
+  Zap,
+  RefreshCw,
+  Server,
+  ArrowRight,
+  LogOut,
+  Loader2,
+} from "lucide-react";
+import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
-import api from "./services/api";
+import api from "./services/api.js";
+import { fetchCurrentUser, logout } from "./features/auth/authSlice.js";
 
-function App() {
+import Login from "./pages/Login.jsx";
+import Register from "./pages/Register.jsx";
+import Dashboard from "./pages/Dashboard.jsx";
+import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
+
+function Home() {
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const {
+    user,
+    isAuthenticated,
+    loading: authLoading,
+    error: authError,
+  } = useSelector((state) => state.auth);
 
   const checkBackend = async () => {
     setLoading(true);
@@ -25,6 +52,15 @@ function App() {
     }
   };
 
+  const handleLogout = async () => {
+    try {
+      await dispatch(logout()).unwrap();
+      navigate("/login", { replace: true });
+    } catch {
+      // Keep the user authenticated if logout fails.
+    }
+  };
+
   useEffect(() => {
     checkBackend();
   }, []);
@@ -33,7 +69,7 @@ function App() {
     <main className="min-h-screen bg-[#080d18] text-white">
       <nav className="border-b border-white/10">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
-          <div className="flex items-center gap-3">
+          <Link to="/" className="flex items-center gap-3">
             <div className="rounded-xl bg-indigo-500 p-2">
               <Gavel size={24} />
             </div>
@@ -41,11 +77,57 @@ function App() {
             <span className="text-2xl font-bold tracking-tight">
               Bid<span className="text-indigo-400">Sphere</span>
             </span>
-          </div>
+          </Link>
 
-          <span className="rounded-full border border-indigo-400/30 bg-indigo-400/10 px-4 py-2 text-sm text-indigo-300">
-            Development Environment
-          </span>
+          <div className="flex items-center gap-3">
+            {isAuthenticated ? (
+              <>
+                <Link
+                  to="/dashboard"
+                  className="rounded-xl px-4 py-2 text-sm font-medium text-indigo-300 transition hover:bg-white/5"
+                >
+                  Dashboard
+                </Link>
+
+                <div className="hidden text-right sm:block">
+                  <p className="text-sm font-medium text-white">{user?.name}</p>
+                  <p className="text-xs capitalize text-slate-400">
+                    {user?.role}
+                  </p>
+                </div>
+
+                <button
+                  onClick={handleLogout}
+                  disabled={authLoading}
+                  className="flex items-center gap-2 rounded-xl border border-red-400/20 bg-red-400/10 px-4 py-2.5 text-sm font-medium text-red-300 transition hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {authLoading ? (
+                    <Loader2 size={17} className="animate-spin" />
+                  ) : (
+                    <LogOut size={17} />
+                  )}
+                  Logout
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  to="/login"
+                  className="rounded-xl px-4 py-2 text-sm font-medium text-slate-300 transition hover:text-white"
+                >
+                  Sign in
+                </Link>
+
+                <Link
+                  to="/register"
+                  className="flex items-center gap-2 rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-600"
+                >
+                  Get Started
+                  <ArrowRight size={16} />
+                </Link>
+              </>
+            )}
+          </div>
         </div>
       </nav>
 
@@ -68,6 +150,35 @@ function App() {
             A scalable real-time auction platform built with modern distributed
             systems, live bidding infrastructure and secure transactions.
           </p>
+
+          <div className="mt-9 flex flex-wrap gap-4">
+            {isAuthenticated ? (
+              <Link
+                to="/dashboard"
+                className="flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3.5 font-semibold transition hover:bg-indigo-600"
+              >
+                Go to Dashboard
+                <ArrowRight size={18} />
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to="/register"
+                  className="flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3.5 font-semibold transition hover:bg-indigo-600"
+                >
+                  Create Account
+                  <ArrowRight size={18} />
+                </Link>
+
+                <Link
+                  to="/login"
+                  className="rounded-xl border border-white/10 px-6 py-3.5 font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white"
+                >
+                  Sign In
+                </Link>
+              </>
+            )}
+          </div>
         </div>
 
         <div className="mt-16 grid gap-5 md:grid-cols-3">
@@ -107,7 +218,6 @@ function App() {
           <div className="flex flex-wrap items-center justify-between gap-5">
             <div>
               <h2 className="text-xl font-semibold">Backend Connection</h2>
-
               <p className="mt-2 text-sm text-slate-400">
                 API health verification
               </p>
@@ -129,28 +239,98 @@ function App() {
             ) : health?.success ? (
               <div>
                 <p className="font-medium text-emerald-400">
-                  ● Backend Connected
+                  Backend Connected
                 </p>
-
                 <p className="mt-2 text-sm text-slate-400">
                   Database: {health.data.database}
                 </p>
               </div>
             ) : (
               <div>
-                <p className="font-medium text-red-400">● Connection Failed</p>
-
+                <p className="font-medium text-red-400">Connection Failed</p>
                 <p className="mt-2 text-sm text-slate-400">{error}</p>
               </div>
             )}
           </div>
         </div>
+
+        {authError && (
+          <p
+            role="alert"
+            className="mt-6 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300"
+          >
+            {authError}
+          </p>
+        )}
       </section>
 
       <footer className="border-t border-white/10 px-6 py-7 text-center text-sm text-slate-500">
-        BidSphere © 2026 · Built for scalable real-time auctions
+        BidSphere (c) 2026 - Built for scalable real-time auctions
       </footer>
     </main>
+  );
+}
+
+function GuestRoute({ children }) {
+  const { isAuthenticated, authChecked } = useSelector((state) => state.auth);
+
+  if (!authChecked) {
+    return null;
+  }
+
+  return isAuthenticated ? <Navigate to="/dashboard" replace /> : children;
+}
+
+function App() {
+  const dispatch = useDispatch();
+  const { authChecked } = useSelector((state) => state.auth);
+
+  useEffect(() => {
+    dispatch(fetchCurrentUser());
+  }, [dispatch]);
+
+  if (!authChecked) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#080d18] text-white">
+        <div className="text-center">
+          <Gavel
+            size={36}
+            className="mx-auto mb-4 animate-pulse text-indigo-400"
+          />
+          <p className="text-slate-400">Restoring your session...</p>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route path="/" element={<Home />} />
+
+      <Route element={<ProtectedRoute />}>
+        <Route path="/dashboard" element={<Dashboard />} />
+      </Route>
+
+      <Route
+        path="/login"
+        element={
+          <GuestRoute>
+            <Login />
+          </GuestRoute>
+        }
+      />
+
+      <Route
+        path="/register"
+        element={
+          <GuestRoute>
+            <Register />
+          </GuestRoute>
+        }
+      />
+
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
 
