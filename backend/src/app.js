@@ -7,6 +7,7 @@ import { rateLimit } from "express-rate-limit";
 
 import healthRoutes from "./routes/healthRoutes.js";
 import authRoutes from "./modules/auth/authRoutes.js";
+import auctionRoutes from "./modules/auctions/auctionRoutes.js";
 
 import notFound from "./middleware/notFound.js";
 import errorHandler from "./middleware/errorHandler.js";
@@ -65,6 +66,7 @@ app.get("/", (req, res) => {
 
 app.use("/api/health", healthRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/auctions", auctionRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

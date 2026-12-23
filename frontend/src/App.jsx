@@ -18,10 +18,14 @@ import { fetchCurrentUser, logout } from "./features/auth/authSlice.js";
 import Login from "./pages/Login.jsx";
 import Register from "./pages/Register.jsx";
 import Dashboard from "./pages/Dashboard.jsx";
+import Auctions from "./pages/Auctions.jsx";
+import AuctionDetails from "./pages/AuctionDetails.jsx";
+import CreateAuction from "./pages/CreateAuction.jsx";
+import MyAuctions from "./pages/MyAuctions.jsx";
+import EditAuction from "./pages/EditAuction.jsx";
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 
 function Home() {
-  const dispatch = useDispatch();
   const navigate = useNavigate();
 
   const [health, setHealth] = useState(null);
@@ -34,6 +38,8 @@ function Home() {
     loading: authLoading,
     error: authError,
   } = useSelector((state) => state.auth);
+
+  const dispatch = useDispatch();
 
   const checkBackend = async () => {
     setLoading(true);
@@ -80,6 +86,13 @@ function Home() {
           </Link>
 
           <div className="flex items-center gap-3">
+            <Link
+              to="/auctions"
+              className="rounded-xl px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white"
+            >
+              Auctions
+            </Link>
+
             {isAuthenticated ? (
               <>
                 <Link
@@ -87,6 +100,20 @@ function Home() {
                   className="rounded-xl px-4 py-2 text-sm font-medium text-indigo-300 transition hover:bg-white/5"
                 >
                   Dashboard
+                </Link>
+
+                <Link
+                  to="/my-auctions"
+                  className="rounded-xl px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white"
+                >
+                  My Auctions
+                </Link>
+
+                <Link
+                  to="/auctions/create"
+                  className="rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-600"
+                >
+                  Create Auction
                 </Link>
 
                 <div className="hidden text-right sm:block">
@@ -152,31 +179,44 @@ function Home() {
           </p>
 
           <div className="mt-9 flex flex-wrap gap-4">
+            <Link
+              to="/auctions"
+              className="flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3.5 font-semibold transition hover:bg-indigo-600"
+            >
+              Explore Auctions
+              <ArrowRight size={18} />
+            </Link>
+
             {isAuthenticated ? (
-              <Link
-                to="/dashboard"
-                className="flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3.5 font-semibold transition hover:bg-indigo-600"
-              >
-                Go to Dashboard
-                <ArrowRight size={18} />
-              </Link>
-            ) : (
               <>
                 <Link
-                  to="/register"
-                  className="flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3.5 font-semibold transition hover:bg-indigo-600"
+                  to="/dashboard"
+                  className="rounded-xl border border-white/10 px-6 py-3.5 font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white"
                 >
-                  Create Account
-                  <ArrowRight size={18} />
+                  Go to Dashboard
                 </Link>
 
                 <Link
-                  to="/login"
+                  to="/auctions/create"
+                  className="rounded-xl border border-indigo-400/30 px-6 py-3.5 font-semibold text-indigo-300 transition hover:bg-indigo-400/10"
+                >
+                  Create Auction
+                </Link>
+
+                <Link
+                  to="/my-auctions"
                   className="rounded-xl border border-white/10 px-6 py-3.5 font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white"
                 >
-                  Sign In
+                  My Auctions
                 </Link>
               </>
+            ) : (
+              <Link
+                to="/register"
+                className="rounded-xl border border-white/10 px-6 py-3.5 font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white"
+              >
+                Create Account
+              </Link>
             )}
           </div>
         </div>
@@ -307,8 +347,16 @@ function App() {
     <Routes>
       <Route path="/" element={<Home />} />
 
+      {/* Public auction routes */}
+      <Route path="/auctions" element={<Auctions />} />
+      <Route path="/auctions/:id" element={<AuctionDetails />} />
+
+      {/* Protected routes */}
       <Route element={<ProtectedRoute />}>
         <Route path="/dashboard" element={<Dashboard />} />
+        <Route path="/auctions/create" element={<CreateAuction />} />
+        <Route path="/my-auctions" element={<MyAuctions />} />
+        <Route path="/auctions/:id/edit" element={<EditAuction />} />
       </Route>
 
       <Route
