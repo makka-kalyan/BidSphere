@@ -9,6 +9,7 @@ import {
   deleteAuction,
 } from "./auctionController.js";
 
+import { getBidHistory } from "../bids/bidController.js";
 import { validateCreateAuction } from "./auctionValidator.js";
 import authMiddleware from "../../middleware/authMiddleware.js";
 
@@ -23,7 +24,10 @@ router.post("/", authMiddleware, validateCreateAuction, createAuction);
 router.put("/:id", authMiddleware, updateAuction);
 router.delete("/:id", authMiddleware, deleteAuction);
 
-// Keep this after /my
+// Auction bid history
+router.get("/:id/bids", getBidHistory);
+
+// Keep this after specific auction routes
 router.get("/:id", getAuctionById);
 
 export default router;

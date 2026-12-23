@@ -1,12 +1,25 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { ArrowLeft, Clock3, Gavel, Tag, User } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock3,
+  Gavel,
+  Tag,
+  User,
+  Radio,
+  History,
+  Loader2,
+  TrendingUp,
+} from "lucide-react";
 
 import {
   fetchAuctionById,
   clearSelectedAuction,
 } from "../features/auctions/auctionSlice.js";
+
+import api from "../services/api.js";
+import { connectSocket, disconnectSocket } from "../services/socket.js";
 
 const formatPrice = (price) =>
   new Intl.NumberFormat("en-IN", {
@@ -29,6 +42,19 @@ function AuctionDetails() {
     (state) => state.auctions,
   );
 
+  const { user, isAuthenticated } = useSelector((state) => state.auth);
+
+  const [currentPrice, setCurrentPrice] = useState(null);
+  const [totalBids, setTotalBids] = useState(0);
+  const [bidHistory, setBidHistory] = useState([]);
+  const [bidAmount, setBidAmount] = useState("");
+  const [bidLoading, setBidLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [bidError, setBidError] = useState("");
+  const [bidSuccess, setBidSuccess] = useState("");
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [socketError, setSocketError] = useState("");
+
   useEffect(() => {
     dispatch(fetchAuctionById(id));
 
@@ -36,6 +62,187 @@ function AuctionDetails() {
       dispatch(clearSelectedAuction());
     };
   }, [dispatch, id]);
+
+  // Load bid history
+  useEffect(() => {
+    let active = true;
+
+    const loadBidHistory = async () => {
+      setHistoryLoading(true);
+
+      try {
+        const response = await api.get(`/auctions/${id}/bids`, {
+          params: { page: 1, limit: 10 },
+        });
+
+        if (active) {
+          setBidHistory(response.data.data.bids);
+        }
+      } catch (error) {
+        if (active) {
+          setBidError(
+            error.response?.data?.message || "Unable to load bid history.",
+          );
+        }
+      } finally {
+        if (active) {
+          setHistoryLoading(false);
+        }
+      }
+    };
+
+    loadBidHistory();
+
+    return () => {
+      active = false;
+    };
+  }, [id]);
+
+  // Connect to the auction room and receive live bids
+  useEffect(() => {
+    if (!selectedAuction) return;
+
+    let active = true;
+
+    const socket = connectSocket();
+
+    const joinAuction = () => {
+      socket.emit("auction:join", { auctionId: id }, (response) => {
+        if (!active) return;
+
+        if (response?.success) {
+          setCurrentPrice(response.data.currentPrice);
+          setTotalBids(response.data.totalBids);
+          setSocketConnected(true);
+          setSocketError("");
+        } else {
+          setSocketError(response?.message || "Unable to join auction room.");
+        }
+      });
+    };
+
+    const handleConnect = () => {
+      setSocketConnected(true);
+      setSocketError("");
+      joinAuction();
+    };
+
+    const handleDisconnect = () => {
+      setSocketConnected(false);
+    };
+
+    const handleConnectError = (error) => {
+      setSocketConnected(false);
+      setSocketError(error.message || "Socket connection failed.");
+    };
+
+    const handleNewBid = (data) => {
+      if (!active || data.auctionId !== id) return;
+
+      setCurrentPrice(data.currentPrice);
+      setTotalBids(data.totalBids);
+
+      setBidHistory((previous) => [
+        data.bid,
+        ...previous.filter((bid) => bid._id !== data.bid._id),
+      ]);
+
+      setBidSuccess(
+        `${data.bid.bidder.name} placed a bid of ${formatPrice(data.bid.amount)}.`,
+      );
+      setBidError("");
+    };
+
+    socket.on("connect", handleConnect);
+    socket.on("disconnect", handleDisconnect);
+    socket.on("connect_error", handleConnectError);
+    socket.on("auction:bid:new", handleNewBid);
+
+    if (socket.connected) {
+      joinAuction();
+    }
+
+    return () => {
+      active = false;
+
+      socket.emit("auction:leave", { auctionId: id });
+      socket.off("connect", handleConnect);
+      socket.off("disconnect", handleDisconnect);
+      socket.off("connect_error", handleConnectError);
+      socket.off("auction:bid:new", handleNewBid);
+
+      disconnectSocket();
+    };
+  }, [id, selectedAuction]);
+
+  // Sync initial auction data
+  useEffect(() => {
+    if (selectedAuction) {
+      setCurrentPrice(selectedAuction.currentPrice);
+      setTotalBids(selectedAuction.totalBids || 0);
+    }
+  }, [selectedAuction]);
+
+  const auction = selectedAuction;
+
+  const sellerId =
+    auction?.seller?._id?.toString() || auction?.seller?.toString();
+
+  const userId = user?.id?.toString() || user?._id?.toString();
+
+  const isSeller = Boolean(userId && sellerId && userId === sellerId);
+
+  const minimumBid =
+    (currentPrice ?? auction?.currentPrice ?? 0) + (auction?.bidIncrement ?? 0);
+
+  const canBid =
+    isAuthenticated &&
+    !isSeller &&
+    auction?.status === "live" &&
+    new Date() >= new Date(auction?.startTime) &&
+    new Date() < new Date(auction?.endTime);
+
+  const handlePlaceBid = (event) => {
+    event.preventDefault();
+
+    if (!socketConnected) {
+      setBidError("Live connection unavailable. Please reconnect.");
+      return;
+    }
+
+    const amount = Number(bidAmount);
+
+    if (!Number.isFinite(amount) || amount < minimumBid) {
+      setBidError(`Minimum acceptable bid is ${formatPrice(minimumBid)}.`);
+      return;
+    }
+
+    setBidLoading(true);
+    setBidError("");
+    setBidSuccess("");
+
+    const socket = connectSocket();
+
+    socket.emit(
+      "auction:bid",
+      {
+        auctionId: id,
+        amount,
+      },
+      (response) => {
+        setBidLoading(false);
+
+        if (!response?.success) {
+          setBidError(response?.message || "Unable to place bid.");
+          return;
+        }
+
+        setBidAmount("");
+        setBidError("");
+        setBidSuccess("Your bid was placed successfully.");
+      },
+    );
+  };
 
   if (detailsLoading) {
     return (
@@ -45,7 +252,7 @@ function AuctionDetails() {
     );
   }
 
-  if (error || !selectedAuction) {
+  if (error || !auction) {
     return (
       <main className="flex min-h-screen flex-col items-center justify-center bg-[#080d18] px-5 text-white">
         <Gavel size={48} className="text-slate-600" />
@@ -62,8 +269,6 @@ function AuctionDetails() {
       </main>
     );
   }
-
-  const auction = selectedAuction;
 
   return (
     <main className="min-h-screen bg-[#080d18] px-5 py-10 text-white sm:px-8">
@@ -115,6 +320,16 @@ function AuctionDetails() {
               <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm capitalize text-slate-300">
                 {auction.status}
               </span>
+
+              <span className="flex items-center gap-2 rounded-full border border-white/10 px-3 py-2 text-xs text-slate-300">
+                <Radio
+                  size={14}
+                  className={
+                    socketConnected ? "text-emerald-400" : "text-rose-400"
+                  }
+                />
+                {socketConnected ? "Live Connected" : "Connecting..."}
+              </span>
             </div>
 
             <h1 className="mt-6 text-3xl font-bold leading-tight sm:text-4xl">
@@ -125,7 +340,7 @@ function AuctionDetails() {
               <p className="text-sm text-slate-400">Current Price</p>
 
               <p className="mt-2 text-4xl font-bold text-emerald-400">
-                {formatPrice(auction.currentPrice)}
+                {formatPrice(currentPrice ?? auction.currentPrice)}
               </p>
 
               <div className="mt-6 grid grid-cols-2 gap-5 border-t border-white/10 pt-5">
@@ -145,7 +360,7 @@ function AuctionDetails() {
 
                 <div>
                   <p className="text-xs text-slate-500">Total Bids</p>
-                  <p className="mt-1 font-semibold">{auction.totalBids || 0}</p>
+                  <p className="mt-1 font-semibold">{totalBids}</p>
                 </div>
 
                 <div>
@@ -194,8 +409,131 @@ function AuctionDetails() {
                 </div>
               </div>
             </div>
+
+            {/* Live bidding */}
+            <div className="mt-6 rounded-2xl border border-indigo-500/20 bg-[#111827] p-6">
+              <div className="flex items-center gap-2">
+                <Gavel size={20} className="text-indigo-400" />
+                <h2 className="text-lg font-semibold">Place Your Bid</h2>
+              </div>
+
+              <p className="mt-3 text-sm text-slate-400">
+                Minimum next bid:{" "}
+                <span className="font-semibold text-emerald-400">
+                  {formatPrice(minimumBid)}
+                </span>
+              </p>
+
+              {isSeller ? (
+                <p className="mt-5 rounded-xl bg-amber-500/10 p-4 text-sm text-amber-300">
+                  You are the seller. You cannot bid on your own auction.
+                </p>
+              ) : !isAuthenticated ? (
+                <p className="mt-5 text-sm text-slate-400">
+                  Please{" "}
+                  <Link to="/login" className="text-indigo-400 hover:underline">
+                    login
+                  </Link>{" "}
+                  to place a bid.
+                </p>
+              ) : !canBid ? (
+                <p className="mt-5 text-sm text-slate-400">
+                  This auction is not currently accepting bids.
+                </p>
+              ) : (
+                <form onSubmit={handlePlaceBid} className="mt-5 space-y-4">
+                  <input
+                    type="number"
+                    min={minimumBid}
+                    step="1"
+                    value={bidAmount}
+                    onChange={(event) => setBidAmount(event.target.value)}
+                    placeholder={`Enter at least ${minimumBid}`}
+                    className="w-full rounded-xl border border-white/10 bg-[#080d18] px-4 py-3 text-white outline-none transition focus:border-indigo-500"
+                    required
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={bidLoading || !socketConnected}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 font-semibold transition hover:bg-indigo-600 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {bidLoading ? (
+                      <Loader2 size={18} className="animate-spin" />
+                    ) : (
+                      <Gavel size={18} />
+                    )}
+                    {bidLoading ? "Placing Bid..." : "Place Bid"}
+                  </button>
+                </form>
+              )}
+
+              {bidError && (
+                <p className="mt-4 rounded-xl bg-rose-500/10 p-3 text-sm text-rose-300">
+                  {bidError}
+                </p>
+              )}
+
+              {bidSuccess && (
+                <p className="mt-4 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
+                  {bidSuccess}
+                </p>
+              )}
+
+              {socketError && (
+                <p className="mt-3 text-xs text-rose-300">{socketError}</p>
+              )}
+            </div>
           </section>
         </div>
+
+        {/* Bid history */}
+        <section className="mt-10 rounded-2xl border border-white/10 bg-[#111827] p-7">
+          <div className="flex items-center gap-3">
+            <History size={22} className="text-indigo-400" />
+            <h2 className="text-xl font-semibold">Bid History</h2>
+          </div>
+
+          {historyLoading ? (
+            <div className="mt-8 flex items-center justify-center gap-2 text-slate-400">
+              <Loader2 size={18} className="animate-spin" />
+              Loading bid history...
+            </div>
+          ) : bidHistory.length === 0 ? (
+            <p className="mt-6 text-sm text-slate-400">
+              No bids have been placed on this auction yet.
+            </p>
+          ) : (
+            <div className="mt-6 space-y-3">
+              {bidHistory.map((bid) => (
+                <div
+                  key={bid._id}
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-white/5 bg-[#080d18] p-4 sm:flex-row sm:items-center"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="rounded-full bg-indigo-500/10 p-3">
+                      <User size={18} className="text-indigo-400" />
+                    </div>
+
+                    <div>
+                      <p className="font-semibold">
+                        {bid.bidder?.name || "Unknown bidder"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-500">
+                        {formatDate(bid.createdAt)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 font-bold text-emerald-400">
+                    <TrendingUp size={17} />
+                    {formatPrice(bid.amount)}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
 
         <section className="mt-10 rounded-2xl border border-white/10 bg-[#111827] p-7">
           <h2 className="text-xl font-semibold">Description</h2>
