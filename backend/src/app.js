@@ -4,6 +4,9 @@ import helmet from "helmet";
 import morgan from "morgan";
 import cookieParser from "cookie-parser";
 import { rateLimit } from "express-rate-limit";
+import { RedisStore } from "rate-limit-redis";
+
+import redisClient, { connectRedis } from "./config/redis.js";
 
 import healthRoutes from "./routes/healthRoutes.js";
 import authRoutes from "./modules/auth/authRoutes.js";
@@ -48,8 +51,19 @@ if (process.env.NODE_ENV !== "test") {
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 200,
+
+  store: new RedisStore({
+    sendCommand: async (...args) => {
+      await connectRedis();
+      return redisClient.sendCommand(args);
+    },
+    prefix: "rl:api:",
+  }),
+
   standardHeaders: "draft-8",
   legacyHeaders: false,
+  passOnStoreError: false,
+
   message: {
     success: false,
     message: "Too many requests. Please try again later.",

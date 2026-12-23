@@ -6,6 +6,7 @@ import { Server } from "socket.io";
 
 import app from "./app.js";
 import connectDB from "./config/database.js";
+import redisClient, { connectRedis } from "./config/redis.js";
 import socketAuth from "./sockets/socketAuth.js";
 import auctionSocket from "./sockets/auctionSocket.js";
 
@@ -35,6 +36,7 @@ auctionSocket(io);
 const startServer = async () => {
   try {
     await connectDB();
+    await connectRedis();
 
     server.listen(PORT, "0.0.0.0", () => {
       console.log("--------------------------------");
@@ -43,6 +45,7 @@ const startServer = async () => {
       console.log(`Port: ${PORT}`);
       console.log(`Health: http://localhost:${PORT}/api/health`);
       console.log("Socket.IO: Enabled");
+      console.log("Redis: Connected");
       console.log("--------------------------------");
     });
   } catch (error) {
@@ -56,8 +59,14 @@ const shutdown = (signal) => {
 
   io.close(async () => {
     try {
+      if (redisClient.isOpen) {
+        await redisClient.quit();
+        console.log("Redis connection closed.");
+      }
+
       await mongoose.connection.close();
       console.log("MongoDB connection closed.");
+
       process.exit(0);
     } catch (error) {
       console.error("Shutdown error:", error.message);

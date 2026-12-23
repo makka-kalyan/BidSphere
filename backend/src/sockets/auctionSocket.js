@@ -1,8 +1,35 @@
 import mongoose from "mongoose";
 import Auction from "../models/Auction.js";
 import placeBid from "../modules/bids/bidService.js";
+import redisClient, { connectRedis } from "../config/redis.js";
 
 const getAuctionRoom = (auctionId) => `auction:${auctionId}`;
+
+const BID_RATE_LIMIT = 5;
+const BID_RATE_WINDOW_MS = 10000;
+
+const checkBidRateLimit = async (userId) => {
+  await connectRedis();
+
+  const key = `rl:bid:${userId}`;
+
+  const script = `
+    local current = redis.call("INCR", KEYS[1])
+
+    if current == 1 then
+      redis.call("PEXPIRE", KEYS[1], ARGV[1])
+    end
+
+    return current
+  `;
+
+  const count = await redisClient.eval(script, {
+    keys: [key],
+    arguments: [String(BID_RATE_WINDOW_MS)],
+  });
+
+  return Number(count) <= BID_RATE_LIMIT;
+};
 
 const auctionSocket = (io) => {
   io.on("connection", (socket) => {
@@ -107,6 +134,17 @@ const auctionSocket = (io) => {
           });
         }
 
+        const isAllowed = await checkBidRateLimit(user._id);
+
+        if (!isAllowed) {
+          return callback?.({
+            success: false,
+            message:
+              "Too many bid requests. Please wait 10 seconds before bidding again.",
+            code: "BID_RATE_LIMIT_EXCEEDED",
+          });
+        }
+
         const result = await placeBid({
           auctionId,
           bidderId: user._id,
@@ -131,7 +169,6 @@ const auctionSocket = (io) => {
           endTime: result.auction.endTime,
         };
 
-        // Do not broadcast a request that was already processed.
         if (!result.isDuplicate) {
           io.to(room).emit("auction:bid:new", bidEvent);
         }
