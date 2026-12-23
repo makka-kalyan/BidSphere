@@ -457,8 +457,8 @@ const updateAuction = async (req, res, next) => {
     if (
       Number.isNaN(start.getTime()) ||
       Number.isNaN(end.getTime()) ||
-      end <= start ||
-      end <= new Date()
+      start <= new Date() ||
+      end <= start
     ) {
       return res.status(400).json({
         success: false,
@@ -467,25 +467,48 @@ const updateAuction = async (req, res, next) => {
       });
     }
 
-    auction.title = merged.title.trim();
-    auction.description = merged.description.trim();
-    auction.category = merged.category;
-    auction.images = merged.images;
-    auction.startingPrice = merged.startingPrice;
-    auction.currentPrice = merged.startingPrice;
-    auction.reservePrice = merged.reservePrice;
-    auction.bidIncrement = merged.bidIncrement;
-    auction.condition = merged.condition;
-    auction.startTime = start;
-    auction.endTime = end;
-    auction.status = start > new Date() ? "scheduled" : "live";
+    // Atomic update: recheck auction eligibility at write time.
+    const updatedAuction = await Auction.findOneAndUpdate(
+      {
+        _id: id,
+        seller: req.user._id,
+        status: "scheduled",
+        totalBids: 0,
+      },
+      {
+        $set: {
+          title: merged.title.trim(),
+          description: merged.description.trim(),
+          category: merged.category,
+          images: merged.images,
+          startingPrice: merged.startingPrice,
+          currentPrice: merged.startingPrice,
+          reservePrice: merged.reservePrice,
+          bidIncrement: merged.bidIncrement,
+          condition: merged.condition,
+          startTime: start,
+          endTime: end,
+          status: "scheduled",
+        },
+      },
+      {
+        returnDocument: "after",
+        runValidators: true,
+      },
+    );
 
-    await auction.save();
+    if (!updatedAuction) {
+      return res.status(409).json({
+        success: false,
+        message:
+          "Auction can no longer be updated. It may have started or received a bid.",
+      });
+    }
 
     return res.status(200).json({
       success: true,
       message: "Auction updated successfully.",
-      data: { auction },
+      data: { auction: updatedAuction },
     });
   } catch (error) {
     next(error);
@@ -520,14 +543,20 @@ const deleteAuction = async (req, res, next) => {
       });
     }
 
-    if (auction.status !== "scheduled" || auction.totalBids > 0) {
+    const deletedAuction = await Auction.findOneAndDelete({
+      _id: id,
+      seller: req.user._id,
+      status: "scheduled",
+      totalBids: 0,
+    });
+
+    if (!deletedAuction) {
       return res.status(409).json({
         success: false,
-        message: "Only scheduled auctions with no bids can be deleted.",
+        message:
+          "Auction can no longer be deleted. It may have started or received a bid.",
       });
     }
-
-    await auction.deleteOne();
 
     return res.status(200).json({
       success: true,

@@ -3,7 +3,48 @@ import mongoose from "mongoose";
 import Auction from "../../models/Auction.js";
 import Bid from "../../models/Bid.js";
 
-const placeBid = async ({ auctionId, bidderId, amount }) => {
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const buildBidResult = (bid, auction, isDuplicate = false) => ({
+  bid: {
+    _id: bid._id,
+    auction: auction._id.toString(),
+    bidder: bid.bidder.toString(),
+    amount: bid.amount,
+    createdAt: bid.createdAt,
+  },
+  auction: {
+    _id: auction._id.toString(),
+    currentPrice: auction.currentPrice,
+    totalBids: auction.totalBids,
+    winner: auction.winner?.toString() || null,
+    endTime: auction.endTime,
+  },
+  isDuplicate,
+});
+
+const getExistingBidResult = async ({ auctionId, bidderId, requestId }) => {
+  const existingBid = await Bid.findOne({
+    auction: auctionId,
+    bidder: bidderId,
+    requestId,
+  }).lean();
+
+  if (!existingBid) {
+    return null;
+  }
+
+  const auction = await Auction.findById(auctionId).lean();
+
+  if (!auction) {
+    throw new Error("Auction not found.");
+  }
+
+  return buildBidResult(existingBid, auction, true);
+};
+
+const placeBid = async ({ auctionId, bidderId, amount, requestId }) => {
   if (!mongoose.isValidObjectId(auctionId)) {
     throw new Error("Invalid auction ID.");
   }
@@ -16,101 +57,132 @@ const placeBid = async ({ auctionId, bidderId, amount }) => {
     throw new Error("Enter a valid bid amount.");
   }
 
+  if (typeof requestId !== "string" || !UUID_REGEX.test(requestId)) {
+    throw new Error("Invalid bid request ID.");
+  }
+
   const session = await mongoose.startSession();
 
   let result;
 
   try {
-    await session.withTransaction(async () => {
-      const now = new Date();
+    try {
+      await session.withTransaction(async () => {
+        // Return the original result if this request was already processed.
+        const existingBid = await Bid.findOne({
+          auction: auctionId,
+          bidder: bidderId,
+          requestId,
+        })
+          .session(session)
+          .lean();
 
-      const auction = await Auction.findById(auctionId).session(session).lean();
+        if (existingBid) {
+          const existingAuction = await Auction.findById(auctionId)
+            .session(session)
+            .lean();
 
-      if (!auction) {
-        throw new Error("Auction not found.");
-      }
+          if (!existingAuction) {
+            throw new Error("Auction not found.");
+          }
 
-      if (auction.seller.toString() === bidderId.toString()) {
-        throw new Error("You cannot bid on your own auction.");
-      }
+          result = buildBidResult(existingBid, existingAuction, true);
+          return;
+        }
 
-      if (auction.status !== "live") {
-        throw new Error("This auction is not live.");
-      }
+        const now = new Date();
 
-      if (auction.startTime > now || auction.endTime <= now) {
-        throw new Error("This auction is not accepting bids.");
-      }
+        const auction = await Auction.findById(auctionId)
+          .session(session)
+          .lean();
 
-      const minimumBid = auction.currentPrice + auction.bidIncrement;
+        if (!auction) {
+          throw new Error("Auction not found.");
+        }
 
-      if (amount < minimumBid) {
-        throw new Error(`Minimum acceptable bid is INR ${minimumBid}.`);
-      }
+        if (auction.seller.toString() === bidderId.toString()) {
+          throw new Error("You cannot bid on your own auction.");
+        }
 
-      // Atomic conditional update prevents lower concurrent bids
-      // from overwriting a higher accepted bid.
-      const updatedAuction = await Auction.findOneAndUpdate(
-        {
-          _id: auctionId,
-          seller: { $ne: bidderId },
-          status: "live",
-          startTime: { $lte: now },
-          endTime: { $gt: now },
-          currentPrice: {
-            $lte: amount - auction.bidIncrement,
-          },
-        },
-        {
-          $set: {
-            currentPrice: amount,
-            winner: bidderId,
-          },
-          $inc: {
-            totalBids: 1,
-          },
-        },
-        {
-          returnDocument: "after",
-          runValidators: true,
-          session,
-        },
-      );
+        if (auction.status !== "live") {
+          throw new Error("This auction is not live.");
+        }
 
-      if (!updatedAuction) {
-        throw new Error(
-          "Your bid could not be accepted. The auction price may have changed. Please refresh and try again.",
-        );
-      }
+        if (auction.startTime > now || auction.endTime <= now) {
+          throw new Error("This auction is not accepting bids.");
+        }
 
-      const [createdBid] = await Bid.create(
-        [
+        const minimumBid = auction.currentPrice + auction.bidIncrement;
+
+        if (amount < minimumBid) {
+          throw new Error(`Minimum acceptable bid is INR ${minimumBid}.`);
+        }
+
+        // Atomically update the auction to prevent stale concurrent bids.
+        const updatedAuction = await Auction.findOneAndUpdate(
           {
-            auction: auctionId,
-            bidder: bidderId,
-            amount,
+            _id: auctionId,
+            seller: { $ne: bidderId },
+            status: "live",
+            startTime: { $lte: now },
+            endTime: { $gt: now },
+            currentPrice: {
+              $lte: amount - auction.bidIncrement,
+            },
           },
-        ],
-        { session },
-      );
+          {
+            $set: {
+              currentPrice: amount,
+              winner: bidderId,
+            },
+            $inc: {
+              totalBids: 1,
+            },
+          },
+          {
+            returnDocument: "after",
+            runValidators: true,
+            session,
+          },
+        );
 
-      result = {
-        bid: {
-          _id: createdBid._id,
-          auction: auctionId.toString(),
-          bidder: bidderId.toString(),
-          amount: createdBid.amount,
-          createdAt: createdBid.createdAt,
-        },
-        auction: {
-          _id: updatedAuction._id.toString(),
-          currentPrice: updatedAuction.currentPrice,
-          totalBids: updatedAuction.totalBids,
-          winner: updatedAuction.winner.toString(),
-          endTime: updatedAuction.endTime,
-        },
-      };
-    });
+        if (!updatedAuction) {
+          throw new Error(
+            "Your bid could not be accepted. The auction price may have changed. Please refresh and try again.",
+          );
+        }
+
+        const [createdBid] = await Bid.create(
+          [
+            {
+              auction: auctionId,
+              bidder: bidderId,
+              amount,
+              requestId,
+            },
+          ],
+          { session },
+        );
+
+        result = buildBidResult(createdBid, updatedAuction);
+      });
+    } catch (error) {
+      // Two identical requests may race. The unique index allows only one
+      // transaction to create the bid; the other returns the saved result.
+      if (error.code === 11000) {
+        const duplicateResult = await getExistingBidResult({
+          auctionId,
+          bidderId,
+          requestId,
+        });
+
+        if (duplicateResult) {
+          return duplicateResult;
+        }
+      }
+
+      throw error;
+    }
 
     return result;
   } finally {

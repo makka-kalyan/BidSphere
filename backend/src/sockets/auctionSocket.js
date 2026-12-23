@@ -10,7 +10,7 @@ const auctionSocket = (io) => {
 
     console.log(`Socket connected: ${user.name} (${socket.id})`);
 
-    // Join an auction room
+    // Join an auction room.
     socket.on("auction:join", async (payload, callback) => {
       try {
         const auctionId = payload?.auctionId;
@@ -61,7 +61,7 @@ const auctionSocket = (io) => {
       }
     });
 
-    // Leave an auction room
+    // Leave an auction room.
     socket.on("auction:leave", (payload, callback) => {
       const auctionId = payload?.auctionId;
 
@@ -84,11 +84,12 @@ const auctionSocket = (io) => {
       console.log(`${user.name} left ${room}`);
     });
 
-    // Place a bid
+    // Place a bid.
     socket.on("auction:bid", async (payload, callback) => {
       try {
         const auctionId = payload?.auctionId;
         const amount = payload?.amount;
+        const requestId = payload?.requestId;
 
         if (!mongoose.isValidObjectId(auctionId)) {
           return callback?.({
@@ -110,6 +111,7 @@ const auctionSocket = (io) => {
           auctionId,
           bidderId: user._id,
           amount,
+          requestId,
         });
 
         const bidEvent = {
@@ -129,17 +131,24 @@ const auctionSocket = (io) => {
           endTime: result.auction.endTime,
         };
 
-        // Notify every connected user in this auction room.
-        io.to(room).emit("auction:bid:new", bidEvent);
+        // Do not broadcast a request that was already processed.
+        if (!result.isDuplicate) {
+          io.to(room).emit("auction:bid:new", bidEvent);
+        }
 
         callback?.({
           success: true,
-          message: "Your bid was placed successfully.",
-          data: bidEvent,
+          message: result.isDuplicate
+            ? "This bid request was already processed."
+            : "Your bid was placed successfully.",
+          data: {
+            ...bidEvent,
+            isDuplicate: result.isDuplicate,
+          },
         });
 
         console.log(
-          `${user.name} placed a bid of ${result.bid.amount} on ${auctionId}`,
+          `${user.name} ${result.isDuplicate ? "retried" : "placed"} bid ${result.bid.amount} on ${auctionId}`,
         );
       } catch (error) {
         console.error("Bid placement error:", error.message);

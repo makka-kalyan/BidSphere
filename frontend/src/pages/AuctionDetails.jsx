@@ -49,6 +49,7 @@ function AuctionDetails() {
   const [bidHistory, setBidHistory] = useState([]);
   const [bidAmount, setBidAmount] = useState("");
   const [bidLoading, setBidLoading] = useState(false);
+  const [pendingBidRequest, setPendingBidRequest] = useState(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [bidError, setBidError] = useState("");
   const [bidSuccess, setBidSuccess] = useState("");
@@ -129,6 +130,7 @@ function AuctionDetails() {
 
     const handleDisconnect = () => {
       setSocketConnected(false);
+      setBidLoading(false);
     };
 
     const handleConnectError = (error) => {
@@ -202,8 +204,11 @@ function AuctionDetails() {
     new Date() >= new Date(auction?.startTime) &&
     new Date() < new Date(auction?.endTime);
 
+  // Idempotent bid submission with safe retry
   const handlePlaceBid = (event) => {
     event.preventDefault();
+
+    if (bidLoading) return;
 
     if (!socketConnected) {
       setBidError("Live connection unavailable. Please reconnect.");
@@ -217,29 +222,91 @@ function AuctionDetails() {
       return;
     }
 
+    let request = pendingBidRequest;
+
+    // Generate a UUID only for a new bid.
+    // A retry reuses the original request ID.
+    if (!request) {
+      request = {
+        amount,
+        requestId: crypto.randomUUID(),
+      };
+
+      setPendingBidRequest(request);
+    } else if (request.amount !== amount) {
+      setBidError("Please retry the same bid amount first.");
+      return;
+    }
+
     setBidLoading(true);
     setBidError("");
     setBidSuccess("");
 
     const socket = connectSocket();
 
-    socket.emit(
+    socket.timeout(10000).emit(
       "auction:bid",
       {
         auctionId: id,
-        amount,
+        amount: request.amount,
+        requestId: request.requestId,
       },
-      (response) => {
+      (timeoutError, response) => {
         setBidLoading(false);
 
+        // The server may have accepted the bid even though
+        // the acknowledgement was lost. Keep the same UUID.
+        if (timeoutError) {
+          setBidError(
+            "No acknowledgement received. Retry the same bid to safely check its status.",
+          );
+          return;
+        }
+
+        // A server response confirms that this request failed.
         if (!response?.success) {
+          setPendingBidRequest(null);
           setBidError(response?.message || "Unable to place bid.");
           return;
         }
 
+        setPendingBidRequest(null);
+
+        const bidEvent = response.data;
+
+        if (bidEvent) {
+          setCurrentPrice(bidEvent.currentPrice);
+          setTotalBids(bidEvent.totalBids);
+
+          const bid = bidEvent.bid;
+
+          // The service returns bidder ID as an ObjectId string.
+          // Add the current user's name for the history display.
+          const normalizedBid = {
+            ...bid,
+            bidder:
+              typeof bid.bidder === "object"
+                ? bid.bidder
+                : {
+                    _id: bid.bidder,
+                    name: user?.name || "You",
+                  },
+          };
+
+          setBidHistory((previous) => [
+            normalizedBid,
+            ...previous.filter((item) => item._id !== bid._id),
+          ]);
+        }
+
         setBidAmount("");
         setBidError("");
-        setBidSuccess("Your bid was placed successfully.");
+
+        setBidSuccess(
+          bidEvent?.isDuplicate
+            ? "Your previous bid was already accepted. No duplicate bid was created."
+            : "Your bid was placed successfully.",
+        );
       },
     );
   };
@@ -447,9 +514,10 @@ function AuctionDetails() {
                     min={minimumBid}
                     step="1"
                     value={bidAmount}
+                    disabled={Boolean(pendingBidRequest)}
                     onChange={(event) => setBidAmount(event.target.value)}
                     placeholder={`Enter at least ${minimumBid}`}
-                    className="w-full rounded-xl border border-white/10 bg-[#080d18] px-4 py-3 text-white outline-none transition focus:border-indigo-500"
+                    className="w-full rounded-xl border border-white/10 bg-[#080d18] px-4 py-3 text-white outline-none transition focus:border-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                     required
                   />
 
@@ -463,8 +531,19 @@ function AuctionDetails() {
                     ) : (
                       <Gavel size={18} />
                     )}
-                    {bidLoading ? "Placing Bid..." : "Place Bid"}
+                    {bidLoading
+                      ? "Placing Bid..."
+                      : pendingBidRequest
+                        ? "Retry Same Bid"
+                        : "Place Bid"}
                   </button>
+
+                  {pendingBidRequest && (
+                    <p className="text-xs text-amber-300">
+                      Pending bid: {formatPrice(pendingBidRequest.amount)}.
+                      Retry using the same request ID to avoid duplicate bids.
+                    </p>
+                  )}
                 </form>
               )}
 
