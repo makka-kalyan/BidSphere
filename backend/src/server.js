@@ -7,6 +7,11 @@ import { Server } from "socket.io";
 import app from "./app.js";
 import connectDB from "./config/database.js";
 import redisClient, { connectRedis } from "./config/redis.js";
+
+import { connectRabbitMQ, closeRabbitMQ } from "./config/rabbitmq.js";
+
+import { startNotificationConsumer } from "./modules/notifications/notificationConsumer.js";
+
 import socketAuth from "./sockets/socketAuth.js";
 import auctionSocket from "./sockets/auctionSocket.js";
 
@@ -37,6 +42,8 @@ const startServer = async () => {
   try {
     await connectDB();
     await connectRedis();
+    await connectRabbitMQ();
+    await startNotificationConsumer();
 
     server.listen(PORT, "0.0.0.0", () => {
       console.log("--------------------------------");
@@ -46,6 +53,8 @@ const startServer = async () => {
       console.log(`Health: http://localhost:${PORT}/api/health`);
       console.log("Socket.IO: Enabled");
       console.log("Redis: Connected");
+      console.log("RabbitMQ: Connected");
+      console.log("Notification Consumer: Running");
       console.log("--------------------------------");
     });
   } catch (error) {
@@ -54,11 +63,29 @@ const startServer = async () => {
   }
 };
 
+let isShuttingDown = false;
+
 const shutdown = (signal) => {
+  if (isShuttingDown) {
+    return;
+  }
+
+  isShuttingDown = true;
+
   console.log(`${signal} received. Shutting down...`);
+
+  const forceShutdown = setTimeout(() => {
+    console.error("Graceful shutdown timed out.");
+    process.exit(1);
+  }, 10000);
+
+  forceShutdown.unref();
 
   io.close(async () => {
     try {
+      await closeRabbitMQ();
+      console.log("RabbitMQ connection closed.");
+
       if (redisClient.isOpen) {
         await redisClient.quit();
         console.log("Redis connection closed.");
@@ -67,14 +94,13 @@ const shutdown = (signal) => {
       await mongoose.connection.close();
       console.log("MongoDB connection closed.");
 
+      clearTimeout(forceShutdown);
       process.exit(0);
     } catch (error) {
       console.error("Shutdown error:", error.message);
       process.exit(1);
     }
   });
-
-  setTimeout(() => process.exit(1), 10000).unref();
 };
 
 process.on("SIGTERM", () => shutdown("SIGTERM"));

@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import Auction from "../../models/Auction.js";
 import Bid from "../../models/Bid.js";
+import { publishNotification } from "../notifications/notificationProducer.js";
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -44,6 +45,55 @@ const getExistingBidResult = async ({ auctionId, bidderId, requestId }) => {
   return buildBidResult(existingBid, auction, true);
 };
 
+const sendBidNotifications = async ({
+  bidderId,
+  previousWinnerId,
+  auctionId,
+  auctionTitle,
+  amount,
+}) => {
+  const notifications = [
+    publishNotification({
+      userId: bidderId,
+      type: "BID_PLACED",
+      title: "Bid placed successfully",
+      message: `Your bid of INR ${amount} was placed on "${auctionTitle}".`,
+      metadata: {
+        auctionId: auctionId.toString(),
+        auctionTitle,
+        bidAmount: amount,
+      },
+    }),
+  ];
+
+  if (previousWinnerId && previousWinnerId.toString() !== bidderId.toString()) {
+    notifications.push(
+      publishNotification({
+        userId: previousWinnerId,
+        type: "OUTBID",
+        title: "You've been outbid",
+        message: `A higher bid of INR ${amount} was placed on "${auctionTitle}".`,
+        metadata: {
+          auctionId: auctionId.toString(),
+          auctionTitle,
+          newBidAmount: amount,
+        },
+      }),
+    );
+  }
+
+  const results = await Promise.allSettled(notifications);
+
+  results.forEach((result) => {
+    if (result.status === "rejected") {
+      console.error(
+        "Failed to publish bid notification:",
+        result.reason?.message || result.reason,
+      );
+    }
+  });
+};
+
 const placeBid = async ({ auctionId, bidderId, amount, requestId }) => {
   if (!mongoose.isValidObjectId(auctionId)) {
     throw new Error("Invalid auction ID.");
@@ -64,10 +114,14 @@ const placeBid = async ({ auctionId, bidderId, amount, requestId }) => {
   const session = await mongoose.startSession();
 
   let result;
+  let notificationData = null;
 
   try {
     try {
       await session.withTransaction(async () => {
+        // Reset this value whenever MongoDB retries the transaction.
+        notificationData = null;
+
         // Return the original result if this request was already processed.
         const existingBid = await Bid.findOne({
           auction: auctionId,
@@ -165,6 +219,15 @@ const placeBid = async ({ auctionId, bidderId, amount, requestId }) => {
         );
 
         result = buildBidResult(createdBid, updatedAuction);
+
+        // Save notification details for use only after transaction commit.
+        notificationData = {
+          bidderId,
+          previousWinnerId: auction.winner || null,
+          auctionId: auction._id,
+          auctionTitle: auction.title,
+          amount,
+        };
       });
     } catch (error) {
       // Two identical requests may race. The unique index allows only one
@@ -182,6 +245,12 @@ const placeBid = async ({ auctionId, bidderId, amount, requestId }) => {
       }
 
       throw error;
+    }
+
+    // Notifications are published only after the bid transaction commits.
+    // A notification failure must never undo or fail a successful bid.
+    if (notificationData) {
+      await sendBidNotifications(notificationData);
     }
 
     return result;
