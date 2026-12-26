@@ -12,6 +12,18 @@ import { connectRabbitMQ, closeRabbitMQ } from "./config/rabbitmq.js";
 
 import { startNotificationConsumer } from "./modules/notifications/notificationConsumer.js";
 
+import { startAuctionClosingWorker } from "./modules/auctions/auctionClosingWorker.js";
+
+import {
+  startAuctionClosingScheduler,
+  stopAuctionClosingScheduler,
+} from "./modules/auctions/auctionClosingScheduler.js";
+
+import {
+  startAuctionClosingOutbox,
+  stopAuctionClosingOutbox,
+} from "./modules/auctions/auctionClosingOutbox.js";
+
 import socketAuth from "./sockets/socketAuth.js";
 import auctionSocket from "./sockets/auctionSocket.js";
 
@@ -38,12 +50,47 @@ io.use(socketAuth);
 
 auctionSocket(io);
 
+const cleanupStartupFailure = async () => {
+  console.log("Cleaning up partially initialized services...");
+
+  await stopAuctionClosingScheduler().catch((error) => {
+    console.error("Scheduler cleanup failed:", error.message);
+  });
+
+  await stopAuctionClosingOutbox().catch((error) => {
+    console.error("Outbox cleanup failed:", error.message);
+  });
+
+  await closeRabbitMQ().catch((error) => {
+    console.error("RabbitMQ cleanup failed:", error.message);
+  });
+
+  if (redisClient.isOpen) {
+    await redisClient.quit().catch((error) => {
+      console.error("Redis cleanup failed:", error.message);
+    });
+  }
+
+  if (mongoose.connection.readyState !== 0) {
+    await mongoose.connection.close().catch((error) => {
+      console.error("MongoDB cleanup failed:", error.message);
+    });
+  }
+
+  console.log("Startup failure cleanup completed.");
+};
+
 const startServer = async () => {
   try {
     await connectDB();
     await connectRedis();
     await connectRabbitMQ();
+
     await startNotificationConsumer();
+
+    await startAuctionClosingWorker();
+    startAuctionClosingOutbox();
+    startAuctionClosingScheduler();
 
     server.listen(PORT, "0.0.0.0", () => {
       console.log("--------------------------------");
@@ -55,10 +102,16 @@ const startServer = async () => {
       console.log("Redis: Connected");
       console.log("RabbitMQ: Connected");
       console.log("Notification Consumer: Running");
+      console.log("Auction Closing Worker: Running");
+      console.log("Auction Closing Scheduler: Running");
+      console.log("Auction Closing Outbox: Running");
       console.log("--------------------------------");
     });
   } catch (error) {
     console.error("Server startup failed:", error.message);
+
+    await cleanupStartupFailure();
+
     process.exit(1);
   }
 };
@@ -83,6 +136,12 @@ const shutdown = (signal) => {
 
   io.close(async () => {
     try {
+      await stopAuctionClosingScheduler();
+      console.log("Auction closing scheduler stopped.");
+
+      await stopAuctionClosingOutbox();
+      console.log("Auction closing outbox stopped.");
+
       await closeRabbitMQ();
       console.log("RabbitMQ connection closed.");
 

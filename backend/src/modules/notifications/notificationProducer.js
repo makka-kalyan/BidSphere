@@ -30,11 +30,20 @@ export const publishNotification = async (notification) => {
     }
   }
 
+  if (
+    notification.eventId !== undefined &&
+    (typeof notification.eventId !== "string" ||
+      notification.eventId.trim() === "")
+  ) {
+    throw new Error("Notification eventId must be a non-empty string.");
+  }
+
   await setupNotificationQueue();
 
   const channel = getRabbitMQChannel();
 
-  const eventId = randomUUID();
+  // Reuse the supplied ID for outbox retries.
+  const eventId = notification.eventId || randomUUID();
 
   const payload = {
     eventId,

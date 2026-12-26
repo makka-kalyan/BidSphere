@@ -153,6 +153,9 @@ auctionSchema.index({ seller: 1, createdAt: -1 });
 auctionSchema.index({ category: 1, status: 1 });
 auctionSchema.index({ createdAt: -1 });
 
+// Efficiently find live auctions whose end time has expired.
+auctionSchema.index({ status: 1, endTime: 1 });
+
 const Auction = mongoose.model("Auction", auctionSchema);
 
 export default Auction;

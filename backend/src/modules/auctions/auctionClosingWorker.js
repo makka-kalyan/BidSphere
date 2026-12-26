@@ -1,0 +1,134 @@
+import { getRabbitMQChannel } from "../../config/rabbitmq.js";
+
+import {
+  AUCTION_CLOSING_QUEUE,
+  AUCTION_CLOSING_EXCHANGE,
+  AUCTION_CLOSING_DEAD_EXCHANGE,
+  AUCTION_CLOSING_DEAD_ROUTING_KEY,
+  AUCTION_CLOSING_RETRY_DELAY,
+  setupAuctionClosingQueue,
+} from "../../config/auctionClosingQueue.js";
+
+import closeAuction from "./auctionClosingService.js";
+
+const MAX_RETRY_ATTEMPTS = 5;
+
+const isValidJob = (payload) => {
+  return (
+    payload &&
+    typeof payload === "object" &&
+    typeof payload.jobId === "string" &&
+    typeof payload.auctionId === "string"
+  );
+};
+
+const publishFailedJob = async (wrapper, message, retryCount) => {
+  const isFinalAttempt = retryCount >= MAX_RETRY_ATTEMPTS;
+
+  if (isFinalAttempt) {
+    await wrapper.publish(
+      AUCTION_CLOSING_DEAD_EXCHANGE,
+      AUCTION_CLOSING_DEAD_ROUTING_KEY,
+      message.content,
+      {
+        persistent: true,
+        contentType: message.properties.contentType,
+        messageId: message.properties.messageId,
+        headers: {
+          ...message.properties.headers,
+          retryCount,
+          failureReason: "Maximum auction closing retry attempts exceeded",
+        },
+      },
+    );
+
+    return "dead";
+  }
+
+  await wrapper.publish(
+    AUCTION_CLOSING_EXCHANGE,
+    "auction.close.retry",
+    message.content,
+    {
+      persistent: true,
+      contentType: message.properties.contentType,
+      messageId: message.properties.messageId,
+      expiration: String(AUCTION_CLOSING_RETRY_DELAY),
+      headers: {
+        ...message.properties.headers,
+        retryCount: retryCount + 1,
+      },
+    },
+  );
+
+  return "retry";
+};
+
+export const startAuctionClosingWorker = async () => {
+  await setupAuctionClosingQueue();
+
+  const wrapper = getRabbitMQChannel();
+
+  await wrapper.addSetup(async (rabbitChannel) => {
+    await rabbitChannel.prefetch(5);
+
+    await rabbitChannel.consume(
+      AUCTION_CLOSING_QUEUE,
+      async (message) => {
+        if (!message) {
+          return;
+        }
+
+        const retryCount = Number(message.properties.headers?.retryCount || 0);
+
+        try {
+          const payload = JSON.parse(message.content.toString("utf8"));
+
+          if (!isValidJob(payload)) {
+            throw new Error("Invalid auction closing job payload.");
+          }
+
+          const result = await closeAuction(payload.auctionId);
+
+          if (result.status === "not_due") {
+            console.log(
+              `Auction is not due for closing yet: ${payload.auctionId}`,
+            );
+          } else if (result.status === "closed") {
+            console.log(`Auction closed successfully: ${payload.auctionId}`);
+          } else {
+            console.log(
+              `Auction closing job completed with status '${result.status}': ${payload.auctionId}`,
+            );
+          }
+
+          rabbitChannel.ack(message);
+        } catch (error) {
+          console.error("Auction closing job failed:", error.message);
+
+          try {
+            const result = await publishFailedJob(wrapper, message, retryCount);
+
+            rabbitChannel.ack(message);
+
+            console.log(
+              `Auction closing job moved to ${result} queue. Retry count: ${retryCount}`,
+            );
+          } catch (publishError) {
+            console.error(
+              "Failed to forward auction closing job:",
+              publishError.message,
+            );
+
+            rabbitChannel.nack(message, false, true);
+          }
+        }
+      },
+      {
+        noAck: false,
+      },
+    );
+  });
+
+  console.log("Auction closing worker started.");
+};
