@@ -55,6 +55,7 @@ function SellerInventory() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [imagePreviews, setImagePreviews] = useState([]);
 
   const loadInventory = async () => {
     setLoading(true);
@@ -71,25 +72,43 @@ function SellerInventory() {
   };
 
   useEffect(() => {
-    loadInventory();
+    let active = true;
+
+    inventoryService
+      .getMyInventory()
+      .then((response) => {
+        if (active) {
+          setInventory(response.inventory || []);
+          setError("");
+        }
+      })
+      .catch((err) => {
+        if (active) {
+          setError(
+            err.response?.data?.message || "Unable to load your inventory.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const handleChange = (event) => {
-    const { name, value, type, checked } = event.target;
-
-    setForm((previous) => ({
-      ...previous,
-      [name]: type === "checkbox" ? checked : value,
-    }));
-  };
-
-  const handleImageChange = (event) => {
+  const handleImageChange = async (event) => {
     const selectedFiles = Array.from(event.target.files || []);
 
     setError("");
 
     if (selectedFiles.length > 10) {
       setError("You can upload a maximum of 10 images.");
+      setImages([]);
+      setImagePreviews([]);
       event.target.value = "";
       return;
     }
@@ -103,11 +122,44 @@ function SellerInventory() {
 
     if (invalidFile) {
       setError("Only JPG, PNG and WebP images up to 5 MB are allowed.");
+      setImages([]);
+      setImagePreviews([]);
       event.target.value = "";
       return;
     }
 
-    setImages(selectedFiles);
+    try {
+      const previews = await Promise.all(
+        selectedFiles.map(
+          (file) =>
+            new Promise((resolve, reject) => {
+              const reader = new FileReader();
+
+              reader.onload = () => resolve(reader.result);
+              reader.onerror = () => reject(new Error("Image preview failed."));
+
+              reader.readAsDataURL(file);
+            }),
+        ),
+      );
+
+      setImages(selectedFiles);
+      setImagePreviews(previews);
+    } catch {
+      setError("Unable to generate image previews. Please try again.");
+      setImages([]);
+      setImagePreviews([]);
+      event.target.value = "";
+    }
+  };
+
+  const handleChange = (event) => {
+    const { name, value, type, checked } = event.target;
+
+    setForm((previous) => ({
+      ...previous,
+      [name]: type === "checkbox" ? checked : value,
+    }));
   };
 
   const handleSubmit = async (event) => {
@@ -170,6 +222,7 @@ function SellerInventory() {
 
       setForm(initialForm);
       setImages([]);
+      setImagePreviews([]);
 
       await loadInventory();
     } catch (err) {
@@ -403,11 +456,13 @@ function SellerInventory() {
                       key={`${image.name}-${index}`}
                       className="overflow-hidden rounded-xl border border-white/10"
                     >
-                      <img
-                        src={URL.createObjectURL(image)}
-                        alt={`Product preview ${index + 1}`}
-                        className="h-28 w-full object-cover"
-                      />
+                      {imagePreviews[index] && (
+                        <img
+                          src={imagePreviews[index]}
+                          alt={`Product preview ${index + 1}`}
+                          className="h-28 w-full object-cover"
+                        />
+                      )}
                       <p className="truncate p-2 text-xs text-slate-400">
                         {image.name}
                       </p>

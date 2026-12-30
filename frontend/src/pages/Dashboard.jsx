@@ -88,8 +88,39 @@ function Dashboard() {
   }, []);
 
   useEffect(() => {
-    loadDashboard();
-  }, [loadDashboard]);
+    let active = true;
+
+    dashboardService
+      .getDashboard()
+      .then((response) => {
+        if (!active) return;
+
+        if (!response.success) {
+          throw new Error(response.message || "Unable to load dashboard data.");
+        }
+
+        setDashboard(response.data);
+        setError("");
+      })
+      .catch((err) => {
+        if (!active) return;
+
+        setError(
+          err.response?.data?.message ||
+            err.message ||
+            "Unable to load dashboard. Please try again.",
+        );
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const stats = [
     {

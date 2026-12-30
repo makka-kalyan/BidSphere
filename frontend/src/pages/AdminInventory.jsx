@@ -38,7 +38,31 @@ function AdminInventory() {
   };
 
   useEffect(() => {
-    loadPendingInventory();
+    let isActive = true;
+
+    inventoryService
+      .getPendingInventory()
+      .then((result) => {
+        if (isActive) {
+          setInventory(result);
+        }
+      })
+      .catch((err) => {
+        if (isActive) {
+          setError(
+            err.response?.data?.message || "Unable to load pending inventory.",
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
   }, []);
 
   const handleApprove = async (inventoryId) => {
@@ -234,7 +258,7 @@ function AdminInventory() {
                         <h2 className="text-xl font-semibold">{item.title}</h2>
 
                         <p className="mt-1 text-xs capitalize text-slate-500">
-                          {item.category} · {item.condition}
+                          {item.category} Â· {item.condition}
                         </p>
                       </div>
 
@@ -271,7 +295,7 @@ function AdminInventory() {
                         <div key={label}>
                           <p className="text-xs text-slate-500">{label}</p>
                           <p className="mt-1 font-semibold">
-                            ₹{Number(value).toLocaleString("en-IN")}
+                            â‚¹{Number(value).toLocaleString("en-IN")}
                           </p>
                         </div>
                       ))}

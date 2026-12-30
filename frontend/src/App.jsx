@@ -65,6 +65,36 @@ function Home() {
     }
   };
 
+  useEffect(() => {
+    let isActive = true;
+
+    api
+      .get("/health")
+      .then((response) => {
+        if (isActive) {
+          setHealth(response.data);
+        }
+      })
+      .catch((err) => {
+        if (isActive) {
+          setHealth(null);
+          setError(
+            err.response?.data?.message ||
+              "Unable to connect to BidSphere backend",
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
   const handleLogout = async () => {
     try {
       await dispatch(logout()).unwrap();
@@ -73,10 +103,6 @@ function Home() {
       // Keep the user authenticated if logout fails.
     }
   };
-
-  useEffect(() => {
-    checkBackend();
-  }, []);
 
   return (
     <main className="min-h-screen bg-[#080d18] text-white">

@@ -48,6 +48,7 @@ import {
 import { validateAutoAuctionAccounts } from "./modules/suppliers/autoAuctionConfig.js";
 
 import socketAuth from "./sockets/socketAuth.js";
+import socketOriginCheck from "./sockets/socketOriginCheck.js";
 import auctionSocket from "./sockets/auctionSocket.js";
 
 const PORT = process.env.PORT || 5000;
@@ -66,6 +67,10 @@ const io = new Server(server, {
     methods: ["GET", "POST"],
     credentials: true,
   },
+
+  // Validate the actual Engine.IO handshake Origin.
+  allowRequest: socketOriginCheck,
+
   transports: ["websocket", "polling"],
   pingInterval: 25000,
   pingTimeout: 20000,
@@ -135,7 +140,6 @@ const startServer = async () => {
     await connectRabbitMQ();
 
     if (ENABLE_DEMO_AUTOMATION) {
-      // Validate dedicated seller and demo buyer accounts.
       await validateAutoAuctionAccounts();
       console.log("Demo automation account validation passed.");
     } else {
@@ -150,10 +154,7 @@ const startServer = async () => {
     startAuctionClosingScheduler();
 
     if (ENABLE_DEMO_AUTOMATION) {
-      // Start automated demo bidding.
       startSimulatedBidScheduler();
-
-      // Start automated demo auction generation.
       startAuctionGenerationScheduler();
     }
 

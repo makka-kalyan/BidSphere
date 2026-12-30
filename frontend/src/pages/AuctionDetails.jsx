@@ -47,7 +47,7 @@ function AuctionDetails() {
   const { user, isAuthenticated } = useSelector((state) => state.auth);
 
   const [currentPrice, setCurrentPrice] = useState(null);
-  const [totalBids, setTotalBids] = useState(0);
+  const [totalBids, setTotalBids] = useState(null);
   const [bidHistory, setBidHistory] = useState([]);
   const [bidLoading, setBidLoading] = useState(false);
   const [pendingBidRequest, setPendingBidRequest] = useState(null);
@@ -178,14 +178,6 @@ function AuctionDetails() {
       disconnectSocket();
     };
   }, [id, selectedAuction]);
-
-  // Sync initial auction data.
-  useEffect(() => {
-    if (selectedAuction) {
-      setCurrentPrice(selectedAuction.currentPrice);
-      setTotalBids(selectedAuction.totalBids || 0);
-    }
-  }, [selectedAuction]);
 
   const auction = selectedAuction;
 
@@ -430,7 +422,9 @@ function AuctionDetails() {
 
                 <div>
                   <p className="text-xs text-slate-500">Total Bids</p>
-                  <p className="mt-1 font-semibold">{totalBids}</p>
+                  <p className="mt-1 font-semibold">
+                    {totalBids ?? auction.totalBids ?? 0}
+                  </p>
                 </div>
 
                 <div>
