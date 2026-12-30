@@ -12,7 +12,7 @@ const auctionClosingEventSchema = new mongoose.Schema(
     auctionId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Auction",
-      required: true,
+      default: null,
       immutable: true,
     },
 
@@ -25,7 +25,13 @@ const auctionClosingEventSchema = new mongoose.Schema(
 
     type: {
       type: String,
-      enum: ["AUCTION_WON", "AUCTION_ENDED"],
+      enum: [
+        "AUCTION_WON",
+        "AUCTION_ENDED",
+        "INVENTORY_APPROVED",
+        "INVENTORY_AUCTION_CREATED",
+        "INVENTORY_REJECTED",
+      ],
       required: true,
       immutable: true,
     },

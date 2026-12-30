@@ -9,6 +9,8 @@ import {
   ArrowRight,
   LogOut,
   Loader2,
+  Package,
+  ClipboardCheck,
 } from "lucide-react";
 import { Link, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 
@@ -23,6 +25,8 @@ import AuctionDetails from "./pages/AuctionDetails.jsx";
 import CreateAuction from "./pages/CreateAuction.jsx";
 import MyAuctions from "./pages/MyAuctions.jsx";
 import EditAuction from "./pages/EditAuction.jsx";
+import SellerInventory from "./pages/SellerInventory.jsx";
+import AdminInventory from "./pages/AdminInventory.jsx";
 import ProtectedRoute from "./components/auth/ProtectedRoute.jsx";
 
 function Home() {
@@ -40,6 +44,9 @@ function Home() {
   } = useSelector((state) => state.auth);
 
   const dispatch = useDispatch();
+
+  const isSeller = ["seller", "admin"].includes(user?.role);
+  const isAdmin = user?.role === "admin";
 
   const checkBackend = async () => {
     setLoading(true);
@@ -74,7 +81,7 @@ function Home() {
   return (
     <main className="min-h-screen bg-[#080d18] text-white">
       <nav className="border-b border-white/10">
-        <div className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-5">
           <Link to="/" className="flex items-center gap-3">
             <div className="rounded-xl bg-indigo-500 p-2">
               <Gavel size={24} />
@@ -85,7 +92,7 @@ function Home() {
             </span>
           </Link>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <Link
               to="/auctions"
               className="rounded-xl px-4 py-2 text-sm font-medium text-slate-300 transition hover:bg-white/5 hover:text-white"
@@ -108,6 +115,26 @@ function Home() {
                 >
                   My Auctions
                 </Link>
+
+                {isSeller && (
+                  <Link
+                    to="/seller/inventory"
+                    className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-emerald-300 transition hover:bg-white/5"
+                  >
+                    <Package size={16} />
+                    Inventory
+                  </Link>
+                )}
+
+                {isAdmin && (
+                  <Link
+                    to="/admin/inventory"
+                    className="flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-medium text-amber-300 transition hover:bg-white/5"
+                  >
+                    <ClipboardCheck size={16} />
+                    Admin Review
+                  </Link>
+                )}
 
                 <Link
                   to="/auctions/create"
@@ -196,19 +223,23 @@ function Home() {
                   Go to Dashboard
                 </Link>
 
-                <Link
-                  to="/auctions/create"
-                  className="rounded-xl border border-indigo-400/30 px-6 py-3.5 font-semibold text-indigo-300 transition hover:bg-indigo-400/10"
-                >
-                  Create Auction
-                </Link>
+                {isSeller && (
+                  <Link
+                    to="/seller/inventory"
+                    className="rounded-xl border border-emerald-400/30 px-6 py-3.5 font-semibold text-emerald-300 transition hover:bg-emerald-400/10"
+                  >
+                    Manage Inventory
+                  </Link>
+                )}
 
-                <Link
-                  to="/my-auctions"
-                  className="rounded-xl border border-white/10 px-6 py-3.5 font-semibold text-slate-300 transition hover:bg-white/5 hover:text-white"
-                >
-                  My Auctions
-                </Link>
+                {isAdmin && (
+                  <Link
+                    to="/admin/inventory"
+                    className="rounded-xl border border-amber-400/30 px-6 py-3.5 font-semibold text-amber-300 transition hover:bg-amber-400/10"
+                  >
+                    Review Inventory
+                  </Link>
+                )}
               </>
             ) : (
               <Link
@@ -351,12 +382,22 @@ function App() {
       <Route path="/auctions" element={<Auctions />} />
       <Route path="/auctions/:id" element={<AuctionDetails />} />
 
-      {/* Protected routes */}
+      {/* Authenticated routes */}
       <Route element={<ProtectedRoute />}>
         <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/auctions/create" element={<CreateAuction />} />
         <Route path="/my-auctions" element={<MyAuctions />} />
+      </Route>
+
+      {/* Seller and admin routes */}
+      <Route element={<ProtectedRoute allowedRoles={["seller", "admin"]} />}>
+        <Route path="/auctions/create" element={<CreateAuction />} />
         <Route path="/auctions/:id/edit" element={<EditAuction />} />
+        <Route path="/seller/inventory" element={<SellerInventory />} />
+      </Route>
+
+      {/* Admin-only routes */}
+      <Route element={<ProtectedRoute allowedRoles={["admin"]} />}>
+        <Route path="/admin/inventory" element={<AdminInventory />} />
       </Route>
 
       <Route

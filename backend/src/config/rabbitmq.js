@@ -12,6 +12,7 @@ export const connectRabbitMQ = async () => {
   const port = process.env.RABBITMQ_PORT || "5672";
   const username = process.env.RABBITMQ_DEFAULT_USER;
   const password = process.env.RABBITMQ_DEFAULT_PASS;
+  const vhost = process.env.RABBITMQ_VHOST || "/";
 
   if (!username || !password) {
     throw new Error(
@@ -21,8 +22,11 @@ export const connectRabbitMQ = async () => {
 
   const encodedUsername = encodeURIComponent(username);
   const encodedPassword = encodeURIComponent(password);
+  const encodedVhost = encodeURIComponent(vhost);
 
-  const rabbitmqUrl = `amqp://${encodedUsername}:${encodedPassword}@${host}:${port}`;
+  const rabbitmqUrl =
+    `amqp://${encodedUsername}:${encodedPassword}@${host}:${port}` +
+    `/${encodedVhost}`;
 
   rabbitmqConnection = amqp.connect([rabbitmqUrl], {
     heartbeatIntervalInSeconds: 30,
@@ -39,6 +43,7 @@ export const connectRabbitMQ = async () => {
 
   rabbitmqChannel = rabbitmqConnection.createChannel({
     json: false,
+    confirm: true,
   });
 
   rabbitmqChannel.on("error", (error) => {
@@ -46,9 +51,15 @@ export const connectRabbitMQ = async () => {
   });
 
   try {
+    await rabbitmqChannel.addSetup((channel) => {
+      channel.on("return", (message) => {
+        rabbitmqChannel?.emit("return", message);
+      });
+    });
+
     await rabbitmqChannel.waitForConnect();
 
-    console.log("RabbitMQ channel is ready.");
+    console.log("RabbitMQ confirm channel is ready.");
 
     return rabbitmqChannel;
   } catch (error) {

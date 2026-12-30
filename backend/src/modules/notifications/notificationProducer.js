@@ -13,8 +13,12 @@ const MAX_PUBLISH_ATTEMPTS = 3;
 const delay = (milliseconds) =>
   new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-export const publishNotification = async (notification) => {
-  if (!notification || typeof notification !== "object") {
+const validateNotification = (notification) => {
+  if (
+    !notification ||
+    typeof notification !== "object" ||
+    Array.isArray(notification)
+  ) {
     throw new Error("A valid notification payload is required.");
   }
 
@@ -37,61 +41,113 @@ export const publishNotification = async (notification) => {
   ) {
     throw new Error("Notification eventId must be a non-empty string.");
   }
+};
 
-  await setupNotificationQueue();
+export const createNotificationPublisher = ({
+  getChannel = getRabbitMQChannel,
+  setupQueue = setupNotificationQueue,
+  wait = delay,
+  createId = randomUUID,
+  logger = console,
+} = {}) => {
+  const publish = async (notification) => {
+    validateNotification(notification);
 
-  const channel = getRabbitMQChannel();
+    await setupQueue();
 
-  // Reuse the supplied ID for outbox retries.
-  const eventId = notification.eventId || randomUUID();
+    const channel = getChannel();
 
-  const payload = {
-    eventId,
-    userId: String(notification.userId),
-    type: notification.type,
-    title: notification.title,
-    message: notification.message,
-    metadata: notification.metadata || {},
-    createdAt: new Date().toISOString(),
+    const eventId = notification.eventId || createId();
+
+    const payload = {
+      eventId,
+      userId: String(notification.userId),
+      type: notification.type,
+      title: notification.title,
+      message: notification.message,
+      metadata: notification.metadata || {},
+      createdAt: new Date().toISOString(),
+    };
+
+    const message = Buffer.from(JSON.stringify(payload));
+
+    for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
+      const publishAttemptId = createId();
+
+      let returnedMessage = null;
+
+      const handleReturnedMessage = (returned) => {
+        if (returned.properties?.messageId === publishAttemptId) {
+          returnedMessage = returned;
+        }
+      };
+
+      channel.on("return", handleReturnedMessage);
+
+      try {
+        await channel.publish(
+          NOTIFICATION_EXCHANGE,
+          NOTIFICATION_ROUTING_KEY,
+          message,
+          {
+            persistent: true,
+            mandatory: true,
+            contentType: "application/json",
+            messageId: publishAttemptId,
+            timestamp: Date.now(),
+            headers: {
+              retryCount: 0,
+              eventId,
+            },
+          },
+        );
+
+        if (returnedMessage) {
+          const error = new Error(
+            `RabbitMQ could not route notification ${eventId}: ${
+              returnedMessage.fields?.replyText || "No matching queue binding."
+            }`,
+          );
+
+          error.code = "RABBITMQ_UNROUTABLE_MESSAGE";
+          error.replyCode = returnedMessage.fields?.replyCode;
+          error.replyText = returnedMessage.fields?.replyText;
+          error.exchange = returnedMessage.fields?.exchange;
+          error.routingKey = returnedMessage.fields?.routingKey;
+
+          throw error;
+        }
+
+        return {
+          success: true,
+          eventId,
+          message: "Notification published successfully.",
+        };
+      } catch (error) {
+        logger.error(
+          `Notification publish attempt ${attempt} failed:`,
+          error.message,
+        );
+
+        if (
+          error.code === "RABBITMQ_UNROUTABLE_MESSAGE" ||
+          attempt === MAX_PUBLISH_ATTEMPTS
+        ) {
+          throw error;
+        }
+
+        await wait(1000);
+      } finally {
+        channel.removeListener("return", handleReturnedMessage);
+      }
+    }
+
+    throw new Error("Unable to publish notification.");
   };
 
-  const message = Buffer.from(JSON.stringify(payload));
-
-  for (let attempt = 1; attempt <= MAX_PUBLISH_ATTEMPTS; attempt++) {
-    try {
-      await channel.publish(
-        NOTIFICATION_EXCHANGE,
-        NOTIFICATION_ROUTING_KEY,
-        message,
-        {
-          persistent: true,
-          contentType: "application/json",
-          messageId: eventId,
-          timestamp: Date.now(),
-          headers: {
-            retryCount: 0,
-          },
-        },
-      );
-
-      return {
-        success: true,
-        eventId,
-        message: "Notification published successfully.",
-      };
-    } catch (error) {
-      console.error(
-        `Notification publish attempt ${attempt} failed:`,
-        error.message,
-      );
-
-      if (attempt === MAX_PUBLISH_ATTEMPTS) {
-        throw error;
-      }
-
-      await delay(1000);
-    }
-  }
-
-  throw new Error("Unable to publish notification.");
+  return { publish };
 };
+
+const notificationPublisher = createNotificationPublisher();
+
+export const publishNotification = notificationPublisher.publish;

@@ -6,8 +6,8 @@ const notificationSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",
       required: true,
-      index: true,
     },
+
     eventId: {
       type: String,
       required: true,
@@ -27,6 +27,9 @@ const notificationSchema = new mongoose.Schema(
         "AUCTION_ENDED",
         "AUCTION_APPROVED",
         "AUCTION_REJECTED",
+        "INVENTORY_APPROVED",
+        "INVENTORY_REJECTED",
+        "INVENTORY_AUCTION_CREATED",
         "PAYMENT_SUCCESS",
         "PAYMENT_FAILED",
         "SYSTEM",

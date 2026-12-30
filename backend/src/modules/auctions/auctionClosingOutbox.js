@@ -31,7 +31,7 @@ let dispatcherTimer = null;
 let isDispatching = false;
 let isStopping = false;
 
-const dispatchPendingEvents = async () => {
+const dispatchPendingEvents = async (eventIds) => {
   if (isDispatching || isStopping || !redisClient.isReady) {
     return;
   }
@@ -56,7 +56,6 @@ const dispatchPendingEvents = async () => {
 
     lockAcquired = true;
 
-    // Renew the distributed lock while processing the batch.
     lockRenewalTimer = setInterval(async () => {
       try {
         if (!redisClient.isReady) {
@@ -85,10 +84,16 @@ const dispatchPendingEvents = async () => {
 
     lockRenewalTimer.unref();
 
-    const pendingEvents = await AuctionClosingEvent.find({
+    const query = {
       publishedAt: null,
       nextAttemptAt: { $lte: new Date() },
-    })
+    };
+
+    if (eventIds !== undefined) {
+      query.eventId = { $in: eventIds };
+    }
+
+    const pendingEvents = await AuctionClosingEvent.find(query)
       .sort({ createdAt: 1 })
       .limit(BATCH_SIZE)
       .lean();
@@ -192,7 +197,7 @@ const dispatchPendingEvents = async () => {
   }
 };
 
-export const startAuctionClosingOutbox = () => {
+export const startAuctionClosingOutbox = (options = {}) => {
   if (dispatcherTimer) {
     return;
   }
@@ -203,14 +208,33 @@ export const startAuctionClosingOutbox = () => {
     );
   }
 
+  const { eventIds } = options;
+
+  if (
+    eventIds !== undefined &&
+    (!Array.isArray(eventIds) ||
+      eventIds.length === 0 ||
+      eventIds.some(
+        (eventId) => typeof eventId !== "string" || !eventId.trim(),
+      ))
+  ) {
+    throw new Error(
+      "Outbox eventIds must be a non-empty array of valid strings.",
+    );
+  }
+
   isStopping = false;
 
-  console.log("Auction closing outbox dispatcher started.");
+  console.log(
+    eventIds
+      ? `Auction closing outbox dispatcher started for ${eventIds.length} event(s).`
+      : "Auction closing outbox dispatcher started.",
+  );
 
-  void dispatchPendingEvents();
+  void dispatchPendingEvents(eventIds);
 
   dispatcherTimer = setInterval(() => {
-    void dispatchPendingEvents();
+    void dispatchPendingEvents(eventIds);
   }, DISPATCH_INTERVAL);
 };
 

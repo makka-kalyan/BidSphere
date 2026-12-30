@@ -1,0 +1,326 @@
+import "dotenv/config";
+
+import mongoose from "mongoose";
+import jwt from "jsonwebtoken";
+import { randomUUID } from "node:crypto";
+
+import app from "../src/app.js";
+import redisClient, { connectRedis } from "../src/config/redis.js";
+import { connectRabbitMQ, closeRabbitMQ } from "../src/config/rabbitmq.js";
+
+import {
+  startNotificationConsumer,
+  stopNotificationConsumer,
+} from "../src/modules/notifications/notificationConsumer.js";
+
+import {
+  startAuctionClosingOutbox,
+  stopAuctionClosingOutbox,
+} from "../src/modules/auctions/auctionClosingOutbox.js";
+
+import User from "../src/models/User.js";
+import SellerInventory from "../src/models/SellerInventory.js";
+import AuctionClosingEvent from "../src/models/AuctionClosingEvent.js";
+import Notification from "../src/models/Notification.js";
+
+const marker = randomUUID();
+
+const createdUserIds = [];
+const createdInventoryIds = [];
+
+let eventId = null;
+
+let server = null;
+let rabbitConnected = false;
+let consumerStarted = false;
+let outboxStarted = false;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const createTestUser = async (role) => {
+  const user = await User.create({
+    name: `Inventory E2E ${role}`,
+    email: `inventory-e2e-${role}-${marker}@example.com`,
+    password: "InventoryTestPassword123!",
+    role,
+    isActive: true,
+  });
+
+  createdUserIds.push(user._id);
+
+  return user;
+};
+
+const createTestInventory = async (sellerId) => {
+  const inventory = await SellerInventory.create({
+    title: `Inventory E2E Product ${marker}`,
+    description: "Product created for isolated notification E2E testing.",
+    category: "electronics",
+    images: [
+      {
+        url: "https://example.com/inventory-e2e-product.png",
+        publicId: `inventory-e2e-${marker}`,
+      },
+    ],
+    startingPrice: 1000,
+    reservePrice: 1500,
+    bidIncrement: 100,
+    condition: "like-new",
+    currency: "INR",
+    auctionDurationHours: 2,
+    seller: sellerId,
+    ownershipConfirmed: true,
+    autoAuctionEnabled: true,
+    autoAuctionConsentAt: new Date(),
+    status: "pending_approval",
+  });
+
+  createdInventoryIds.push(inventory._id);
+
+  return inventory;
+};
+
+const createToken = (userId) => {
+  return jwt.sign({ userId: userId.toString() }, process.env.JWT_SECRET, {
+    expiresIn: "5m",
+    issuer: "bidsphere-api",
+    audience: "bidsphere-client",
+  });
+};
+
+const waitForNotification = async (expectedEventId, timeoutMs = 30000) => {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const notification = await Notification.findOne({
+      eventId: expectedEventId,
+    }).lean();
+
+    const outboxEvent = await AuctionClosingEvent.findOne({
+      eventId: expectedEventId,
+    }).lean();
+
+    if (notification && outboxEvent?.publishedAt) {
+      return { notification, outboxEvent };
+    }
+
+    await sleep(500);
+  }
+
+  throw new Error(
+    `Notification delivery timed out for event: ${expectedEventId}`,
+  );
+};
+
+const runTest = async () => {
+  try {
+    const testUri = process.env.MONGODB_TEST_URI;
+
+    if (!testUri) {
+      throw new Error("MONGODB_TEST_URI is not configured.");
+    }
+
+    const databaseMatch = testUri.match(
+      /^mongodb(?:\+srv)?:\/\/[^/]+\/([^/?]+)(?:\?.*)?$/i,
+    );
+
+    if (!databaseMatch) {
+      throw new Error("Could not identify the test database name.");
+    }
+
+    const databaseName = decodeURIComponent(databaseMatch[1]);
+
+    if (databaseName !== "bidsphere_test") {
+      throw new Error(
+        `Unsafe database: ${databaseName}. Expected bidsphere_test.`,
+      );
+    }
+
+    if (!process.env.JWT_SECRET) {
+      throw new Error("JWT_SECRET is not configured.");
+    }
+
+    if (
+      !process.env.RABBITMQ_DEFAULT_USER ||
+      !process.env.RABBITMQ_DEFAULT_PASS
+    ) {
+      throw new Error("RabbitMQ credentials are missing.");
+    }
+
+    // Use an isolated RabbitMQ virtual host for this test.
+    process.env.RABBITMQ_VHOST = "bidsphere_test";
+
+    await mongoose.connect(testUri, {
+      serverSelectionTimeoutMS: 10000,
+    });
+
+    if (mongoose.connection.name !== "bidsphere_test") {
+      throw new Error("Test database verification failed.");
+    }
+
+    console.log("MongoDB test database:", mongoose.connection.name);
+
+    await connectRedis();
+
+    console.log("Redis connected.");
+
+    await connectRabbitMQ();
+    rabbitConnected = true;
+
+    console.log("RabbitMQ test vhost connected.");
+
+    await startNotificationConsumer();
+    consumerStarted = true;
+
+    console.log("Test notification consumer started.");
+
+    server = app.listen(0, "127.0.0.1");
+
+    await new Promise((resolve, reject) => {
+      server.once("listening", resolve);
+      server.once("error", reject);
+    });
+
+    const admin = await createTestUser("admin");
+    const seller = await createTestUser("buyer");
+
+    const inventory = await createTestInventory(seller._id);
+
+    // Must match the event ID generated by adminController.js.
+    eventId = `inventory-rejected:${inventory._id}`;
+
+    // Restrict this dispatcher to this rejection event only.
+    startAuctionClosingOutbox({
+      eventIds: [eventId],
+    });
+
+    outboxStarted = true;
+
+    console.log("Test outbox started for current rejection event.");
+
+    const token = createToken(admin._id);
+
+    console.log("\n========== E2E: INVENTORY REJECTION ==========");
+
+    const response = await fetch(
+      `http://127.0.0.1:${server.address().port}/api/admin/inventory/${inventory._id}/reject`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: `token=${token}`,
+        },
+        body: JSON.stringify({
+          reason: "Product ownership could not be verified.",
+        }),
+      },
+    );
+
+    const responseBody = await response.json();
+
+    if (response.status !== 200 || responseBody?.success !== true) {
+      throw new Error(
+        `Rejection API failed: HTTP ${response.status} ${JSON.stringify(responseBody)}`,
+      );
+    }
+
+    console.log("Admin rejection API: SUCCESS");
+
+    const savedInventory = await SellerInventory.findById(inventory._id).lean();
+
+    const { notification, outboxEvent } = await waitForNotification(eventId);
+
+    const inventoryPassed =
+      savedInventory?.status === "rejected" &&
+      savedInventory?.rejectionReason ===
+        "Product ownership could not be verified.";
+
+    const notificationPassed =
+      notification.eventId === eventId &&
+      notification.userId.toString() === seller._id.toString() &&
+      notification.type === "INVENTORY_REJECTED" &&
+      notification.metadata?.inventoryId === inventory._id.toString() &&
+      notification.metadata?.reason ===
+        "Product ownership could not be verified." &&
+      Boolean(outboxEvent.publishedAt) &&
+      outboxEvent.attempts >= 1;
+
+    const passed = inventoryPassed && notificationPassed;
+
+    console.log("\n========== E2E DELIVERY RESULT ==========");
+
+    console.log({
+      database: mongoose.connection.name,
+      rabbitmqVhost: process.env.RABBITMQ_VHOST,
+      apiStatus: response.status,
+      inventoryStatus: savedInventory?.status,
+      inventoryPassed,
+      outboxEventCreated: Boolean(outboxEvent),
+      outboxPublished: Boolean(outboxEvent.publishedAt),
+      outboxAttempts: outboxEvent.attempts,
+      notificationPersisted: Boolean(notification),
+      notificationType: notification.type,
+      notificationUserMatches:
+        notification.userId.toString() === seller._id.toString(),
+      notificationEventId: notification.eventId,
+      notificationPassed,
+      passed,
+    });
+
+    if (!passed) {
+      throw new Error("Notification E2E verification failed.");
+    }
+
+    console.log("\nInventory rejection notification E2E PASSED.");
+  } catch (error) {
+    console.error("\nInventory rejection E2E FAILED:", error);
+    process.exitCode = 1;
+  } finally {
+    if (server?.listening) {
+      await new Promise((resolve) => server.close(resolve));
+    }
+
+    if (outboxStarted) {
+      await stopAuctionClosingOutbox();
+    }
+
+    if (consumerStarted) {
+      await stopNotificationConsumer();
+    }
+
+    if (mongoose.connection.readyState === 1) {
+      if (eventId) {
+        await Notification.deleteMany({ eventId });
+        await AuctionClosingEvent.deleteMany({ eventId });
+      }
+
+      if (createdInventoryIds.length > 0) {
+        await SellerInventory.deleteMany({
+          _id: { $in: createdInventoryIds },
+        });
+      }
+
+      if (createdUserIds.length > 0) {
+        await User.deleteMany({
+          _id: { $in: createdUserIds },
+        });
+      }
+
+      console.log("\nE2E test fixtures cleaned up.");
+
+      await mongoose.disconnect();
+      console.log("MongoDB disconnected.");
+    }
+
+    if (rabbitConnected) {
+      await closeRabbitMQ();
+    }
+
+    if (redisClient.isOpen) {
+      await redisClient.quit();
+      console.log("Redis disconnected.");
+    }
+  }
+};
+
+runTest();

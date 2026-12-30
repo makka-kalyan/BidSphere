@@ -13,6 +13,9 @@ import authRoutes from "./modules/auth/authRoutes.js";
 import auctionRoutes from "./modules/auctions/auctionRoutes.js";
 import adminRoutes from "./modules/admin/adminRoutes.js";
 import notificationRoutes from "./modules/notifications/notificationRoutes.js";
+import paymentRoutes from "./modules/payments/paymentRoutes.js";
+import dashboardRoutes from "./modules/dashboard/dashboardRoutes.js";
+import inventoryRoutes from "./modules/inventory/inventoryRoutes.js";
 
 import notFound from "./middleware/notFound.js";
 import errorHandler from "./middleware/errorHandler.js";
@@ -40,6 +43,16 @@ app.use(
   }),
 );
 
+// Preserve original request bytes for Razorpay webhook signature verification.
+app.use(
+  "/api/payments/webhook",
+  express.raw({
+    type: "application/json",
+    limit: "1mb",
+  }),
+);
+
+// Parse JSON for all other API requests.
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 
@@ -49,17 +62,21 @@ if (process.env.NODE_ENV !== "test") {
   app.use(morgan("dev"));
 }
 
-const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 200,
-
-  store: new RedisStore({
+const createRedisStore = (prefix) =>
+  new RedisStore({
     sendCommand: async (...args) => {
       await connectRedis();
       return redisClient.sendCommand(args);
     },
-    prefix: "rl:api:",
-  }),
+    prefix,
+  });
+
+// Dedicated rate limiter for Razorpay webhook deliveries.
+const webhookLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 1000,
+
+  store: createRedisStore("rl:webhook:"),
 
   standardHeaders: "draft-8",
   legacyHeaders: false,
@@ -67,10 +84,32 @@ const apiLimiter = rateLimit({
 
   message: {
     success: false,
+    message: "Webhook request limit exceeded. Please retry later.",
+  },
+});
+
+// General API rate limiter.
+const apiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 200,
+
+  store: createRedisStore("rl:api:"),
+
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  passOnStoreError: false,
+
+  // Webhooks use their own dedicated limiter.
+  skip: (req) => req.originalUrl.split("?")[0] === "/api/payments/webhook",
+
+  message: {
+    success: false,
     message: "Too many requests. Please try again later.",
   },
 });
 
+// Apply the dedicated webhook limiter before the general API limiter.
+app.use("/api/payments/webhook", webhookLimiter);
 app.use("/api", apiLimiter);
 
 app.get("/", (req, res) => {
@@ -85,6 +124,9 @@ app.use("/api/auth", authRoutes);
 app.use("/api/auctions", auctionRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/payments", paymentRoutes);
+app.use("/api/dashboard", dashboardRoutes);
+app.use("/api/inventory", inventoryRoutes);
 
 app.use(notFound);
 app.use(errorHandler);

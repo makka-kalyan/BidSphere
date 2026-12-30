@@ -37,17 +37,28 @@ export const getBidHistory = async (req, res, next) => {
         .sort({ createdAt: -1, _id: -1 })
         .skip(skip)
         .limit(limit)
-        .select("amount bidder createdAt")
+        .select("amount bidder createdAt simulated")
         .lean(),
 
       Bid.countDocuments({ auction: id }),
     ]);
 
+    const formattedBids = bids.map((bid) => ({
+      ...bid,
+      bidder: bid.simulated
+        ? {
+            _id: bid.bidder?._id || null,
+            name: "Demo bidder",
+          }
+        : bid.bidder,
+      simulated: bid.simulated === true,
+    }));
+
     return res.status(200).json({
       success: true,
       message: "Bid history retrieved successfully.",
       data: {
-        bids,
+        bids: formattedBids,
         pagination: {
           currentPage: page,
           totalPages: Math.ceil(totalBids / limit),

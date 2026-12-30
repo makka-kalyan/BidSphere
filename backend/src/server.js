@@ -10,9 +10,15 @@ import redisClient, { connectRedis } from "./config/redis.js";
 
 import { connectRabbitMQ, closeRabbitMQ } from "./config/rabbitmq.js";
 
-import { startNotificationConsumer } from "./modules/notifications/notificationConsumer.js";
+import {
+  startNotificationConsumer,
+  stopNotificationConsumer,
+} from "./modules/notifications/notificationConsumer.js";
 
-import { startAuctionClosingWorker } from "./modules/auctions/auctionClosingWorker.js";
+import {
+  startAuctionClosingWorker,
+  stopAuctionClosingWorker,
+} from "./modules/auctions/auctionClosingWorker.js";
 
 import {
   startAuctionClosingScheduler,
@@ -24,10 +30,29 @@ import {
   stopAuctionClosingOutbox,
 } from "./modules/auctions/auctionClosingOutbox.js";
 
+import {
+  startPaymentOutbox,
+  stopPaymentOutbox,
+} from "./modules/payments/paymentOutbox.js";
+
+import {
+  startSimulatedBidScheduler,
+  stopSimulatedBidScheduler,
+} from "./modules/bids/simulatedBidScheduler.js";
+
+import {
+  startAuctionGenerationScheduler,
+  stopAuctionGenerationScheduler,
+} from "./modules/suppliers/auctionGenerationScheduler.js";
+
+import { validateAutoAuctionAccounts } from "./modules/suppliers/autoAuctionConfig.js";
+
 import socketAuth from "./sockets/socketAuth.js";
 import auctionSocket from "./sockets/auctionSocket.js";
 
 const PORT = process.env.PORT || 5000;
+
+const ENABLE_DEMO_AUTOMATION = process.env.ENABLE_DEMO_AUTOMATION === "true";
 
 const server = http.createServer(app);
 
@@ -53,12 +78,35 @@ auctionSocket(io);
 const cleanupStartupFailure = async () => {
   console.log("Cleaning up partially initialized services...");
 
+  await stopAuctionGenerationScheduler().catch((error) => {
+    console.error(
+      "Auction generation scheduler cleanup failed:",
+      error.message,
+    );
+  });
+
+  await stopSimulatedBidScheduler().catch((error) => {
+    console.error("Simulated bidding scheduler cleanup failed:", error.message);
+  });
+
   await stopAuctionClosingScheduler().catch((error) => {
-    console.error("Scheduler cleanup failed:", error.message);
+    console.error("Auction scheduler cleanup failed:", error.message);
   });
 
   await stopAuctionClosingOutbox().catch((error) => {
-    console.error("Outbox cleanup failed:", error.message);
+    console.error("Auction outbox cleanup failed:", error.message);
+  });
+
+  await stopPaymentOutbox().catch((error) => {
+    console.error("Payment outbox cleanup failed:", error.message);
+  });
+
+  await stopAuctionClosingWorker().catch((error) => {
+    console.error("Auction closing worker cleanup failed:", error.message);
+  });
+
+  await stopNotificationConsumer().catch((error) => {
+    console.error("Notification consumer cleanup failed:", error.message);
   });
 
   await closeRabbitMQ().catch((error) => {
@@ -86,11 +134,28 @@ const startServer = async () => {
     await connectRedis();
     await connectRabbitMQ();
 
-    await startNotificationConsumer();
+    if (ENABLE_DEMO_AUTOMATION) {
+      // Validate dedicated seller and demo buyer accounts.
+      await validateAutoAuctionAccounts();
+      console.log("Demo automation account validation passed.");
+    } else {
+      console.log("Demo automation is disabled.");
+    }
 
+    await startNotificationConsumer();
     await startAuctionClosingWorker();
+
     startAuctionClosingOutbox();
+    startPaymentOutbox();
     startAuctionClosingScheduler();
+
+    if (ENABLE_DEMO_AUTOMATION) {
+      // Start automated demo bidding.
+      startSimulatedBidScheduler();
+
+      // Start automated demo auction generation.
+      startAuctionGenerationScheduler();
+    }
 
     server.listen(PORT, "0.0.0.0", () => {
       console.log("--------------------------------");
@@ -105,6 +170,16 @@ const startServer = async () => {
       console.log("Auction Closing Worker: Running");
       console.log("Auction Closing Scheduler: Running");
       console.log("Auction Closing Outbox: Running");
+      console.log("Payment Outbox: Running");
+
+      if (ENABLE_DEMO_AUTOMATION) {
+        console.log("Simulated Bidding Scheduler: Running");
+        console.log("Auto Auction Generation Scheduler: Running");
+      } else {
+        console.log("Simulated Bidding Scheduler: Disabled");
+        console.log("Auto Auction Generation Scheduler: Disabled");
+      }
+
       console.log("--------------------------------");
     });
   } catch (error) {
@@ -136,11 +211,26 @@ const shutdown = (signal) => {
 
   io.close(async () => {
     try {
+      await stopAuctionGenerationScheduler();
+      console.log("Auction generation scheduler stopped.");
+
+      await stopSimulatedBidScheduler();
+      console.log("Simulated bidding scheduler stopped.");
+
       await stopAuctionClosingScheduler();
       console.log("Auction closing scheduler stopped.");
 
       await stopAuctionClosingOutbox();
       console.log("Auction closing outbox stopped.");
+
+      await stopPaymentOutbox();
+      console.log("Payment outbox stopped.");
+
+      await stopAuctionClosingWorker();
+      console.log("Auction closing worker stopped.");
+
+      await stopNotificationConsumer();
+      console.log("Notification consumer stopped.");
 
       await closeRabbitMQ();
       console.log("RabbitMQ connection closed.");

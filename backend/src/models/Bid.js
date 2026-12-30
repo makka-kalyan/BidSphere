@@ -30,6 +30,15 @@ const bidSchema = new mongoose.Schema(
         "Invalid bid request ID.",
       ],
     },
+
+    // Distinguishes automated demo bids from genuine buyer bids.
+    simulated: {
+      type: Boolean,
+      required: true,
+      default: false,
+      immutable: true,
+      index: true,
+    },
   },
   {
     timestamps: true,

@@ -44,6 +44,43 @@ const releaseJobLock = async (key, token) => {
   });
 };
 
+// Activate scheduled auctions whose start time has arrived.
+const activateScheduledAuctions = async (now) => {
+  const scheduledAuctions = await Auction.find({
+    status: "scheduled",
+    startTime: { $lte: now },
+    endTime: { $gt: now },
+  })
+    .select("_id")
+    .sort({ startTime: 1 })
+    .limit(BATCH_SIZE)
+    .lean();
+
+  if (scheduledAuctions.length === 0) {
+    return 0;
+  }
+
+  const operations = scheduledAuctions.map((auction) => ({
+    updateOne: {
+      filter: {
+        _id: auction._id,
+        status: "scheduled",
+        startTime: { $lte: now },
+        endTime: { $gt: now },
+      },
+      update: {
+        $set: { status: "live" },
+      },
+    },
+  }));
+
+  const result = await Auction.bulkWrite(operations, {
+    ordered: false,
+  });
+
+  return result.modifiedCount;
+};
+
 const publishJobWithLock = async (auctionId) => {
   const jobLockKey = `${JOB_LOCK_PREFIX}${auctionId}`;
   const jobLockToken = randomUUID();
@@ -60,14 +97,11 @@ const publishJobWithLock = async (auctionId) => {
   try {
     const result = await publishAuctionClosingJob(auctionId);
 
-    // Keep the lock temporarily to prevent repeated publishing.
-    // It expires automatically if the worker or backend crashes.
     return {
       status: "published",
       jobId: result.jobId,
     };
   } catch (error) {
-    // Allow the next scheduler scan to retry this auction.
     await releaseJobLock(jobLockKey, jobLockToken).catch((releaseError) => {
       console.error(
         "Failed to release auction dispatch lock:",
@@ -104,7 +138,6 @@ const scanExpiredAuctions = async () => {
 
     lockAcquired = true;
 
-    // Keep the global lock alive during longer scans.
     lockRenewalTimer = setInterval(async () => {
       try {
         if (!redisClient.isReady) {
@@ -132,6 +165,20 @@ const scanExpiredAuctions = async () => {
 
     const now = new Date();
 
+    // First activate auctions whose scheduled start time has arrived.
+    const activatedCount = await activateScheduledAuctions(now);
+
+    if (activatedCount > 0) {
+      console.log(
+        `Auction activation scheduler activated ${activatedCount} auction(s).`,
+      );
+    }
+
+    if (lockLost || isStopping) {
+      return;
+    }
+
+    // Then dispatch jobs for expired live auctions.
     const expiredAuctions = await Auction.find({
       status: "live",
       endTime: { $lte: now },
@@ -214,7 +261,7 @@ export const startAuctionClosingScheduler = () => {
 
   console.log("Auction closing scheduler started.");
 
-  // Recover expired auctions after a backend restart.
+  // Recover scheduled and expired auctions after a backend restart.
   void scanExpiredAuctions();
 
   schedulerTimer = setInterval(() => {

@@ -1,3 +1,4 @@
+
 {
   "name": "bidsphere-backend",
   "version": "1.0.0",
@@ -5,7 +6,23 @@
   "main": "index.js",
   "private": true,
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test tests/unit/*.test.js",
+    "test:unit": "node --test tests/unit/*.test.js",
+    "integration:inventory-approval": "node scripts/testInventoryAuctionService.js",
+    "test:integration:inventory-approval": "node scripts/testInventoryAuctionService.js",
+    "test:integration:inventory-approval-e2e": "node scripts/testInventoryApprovalE2E.js",
+    "test:integration:inventory-rejection": "node scripts/testInventoryRejection.js",
+    "test:integration:inventory-rejection-e2e": "node scripts/testInventoryRejectionE2E.js",
+    "test:integration:payment-capture": "node scripts/testPaymentCapture.js",
+    "test:integration:webhook": "node scripts/testWebhook.js",
+    "test:integration:legacy-webhook": "node scripts/testLegacyWebhook.js",
+    "test:integration:simulated-webhook": "node scripts/testSimulatedAuctionWebhook.js",
+    "test:integration:product-import": "node scripts/testProductImport.js",
+    "test:integration:product-selection": "node scripts/testProductSelectionService.js",
+    "test:integration:demo-catalogue": "node scripts/testDemoCatalogueImport.js",
+    "test:integration:payment-outbox": "node scripts/testPaymentOutbox.js",
+    "test:integration:rabbitmq-publisher": "node scripts/testRabbitMQPublisher.js",
+    "test:integration:notification-consumer": "node scripts/testNotificationConsumer.js",
     "dev": "nodemon src/server.js",
     "start": "node src/server.js"
   },
@@ -17,6 +34,7 @@
     "amqp-connection-manager": "^5.0.1",
     "amqplib": "^2.4.4",
     "bcryptjs": "^3.0.3",
+    "cloudinary": "^2.12.1",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
@@ -26,7 +44,9 @@
     "jsonwebtoken": "^9.0.3",
     "mongoose": "^9.13.6",
     "morgan": "^1.12.1",
+    "multer": "^2.5.0",
     "rate-limit-redis": "^6.0.2",
+    "razorpay": "^2.9.9",
     "redis": "^6.4.0",
     "socket.io": "^4.8.4"
   },
