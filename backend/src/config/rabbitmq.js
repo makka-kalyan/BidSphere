@@ -8,25 +8,35 @@ export const connectRabbitMQ = async () => {
     return rabbitmqChannel;
   }
 
-  const host = process.env.RABBITMQ_HOST || "127.0.0.1";
-  const port = process.env.RABBITMQ_PORT || "5672";
-  const username = process.env.RABBITMQ_DEFAULT_USER;
-  const password = process.env.RABBITMQ_DEFAULT_PASS;
-  const vhost = process.env.RABBITMQ_VHOST || "/";
+  // Prefer a hosted AMQPS connection URL when configured.
+  // Fall back to the existing Docker/local configuration.
+  let rabbitmqUrl = process.env.RABBITMQ_URL;
 
-  if (!username || !password) {
-    throw new Error(
-      "RabbitMQ credentials are missing. Configure RABBITMQ_DEFAULT_USER and RABBITMQ_DEFAULT_PASS.",
-    );
+  if (!rabbitmqUrl) {
+    const host = process.env.RABBITMQ_HOST || "127.0.0.1";
+    const port = process.env.RABBITMQ_PORT || "5672";
+    const username = process.env.RABBITMQ_DEFAULT_USER;
+    const password = process.env.RABBITMQ_DEFAULT_PASS;
+    const vhost = process.env.RABBITMQ_VHOST || "/";
+
+    if (!username || !password) {
+      throw new Error(
+        "RabbitMQ credentials are missing. Configure RABBITMQ_URL or RABBITMQ_DEFAULT_USER and RABBITMQ_DEFAULT_PASS.",
+      );
+    }
+
+    const encodedUsername = encodeURIComponent(username);
+    const encodedPassword = encodeURIComponent(password);
+    const encodedVhost = encodeURIComponent(vhost);
+
+    rabbitmqUrl =
+      `amqp://${encodedUsername}:${encodedPassword}@${host}:${port}` +
+      `/${encodedVhost}`;
   }
 
-  const encodedUsername = encodeURIComponent(username);
-  const encodedPassword = encodeURIComponent(password);
-  const encodedVhost = encodeURIComponent(vhost);
-
-  const rabbitmqUrl =
-    `amqp://${encodedUsername}:${encodedPassword}@${host}:${port}` +
-    `/${encodedVhost}`;
+  if (!/^amqps?:\/\//i.test(rabbitmqUrl)) {
+    throw new Error("Invalid RabbitMQ URL. Use amqp:// or amqps://.");
+  }
 
   rabbitmqConnection = amqp.connect([rabbitmqUrl], {
     heartbeatIntervalInSeconds: 30,
