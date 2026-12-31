@@ -23,6 +23,9 @@ import errorHandler from "./middleware/errorHandler.js";
 
 const app = express();
 
+// Trust only the Nginx frontend container as the reverse proxy.
+app.set("trust proxy", "172.18.0.5");
+
 const allowedOrigins = (process.env.CLIENT_URL || "http://localhost:5173")
   .split(",")
   .map((origin) => origin.trim());

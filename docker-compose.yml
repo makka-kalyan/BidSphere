@@ -64,7 +64,18 @@ services:
       - backend
     ports:
       - "8080:80"
+    networks:
+      default:
+        ipv4_address: 172.18.0.5
 
 volumes:
   redis_data:
   rabbitmq_data:
+
+networks:
+  default:
+    name: bidsphere_default
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.18.0.0/16
