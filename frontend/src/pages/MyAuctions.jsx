@@ -28,6 +28,9 @@ const filters = [
 function MyAuctions() {
   const dispatch = useDispatch();
 
+  const { user } = useSelector((state) => state.auth);
+  const canSubmitInventory = ["seller", "admin"].includes(user?.role);
+
   const {
     myAuctions,
     myAuctionsLoading,
@@ -162,13 +165,15 @@ function MyAuctions() {
               Refresh
             </button>
 
-            <Link
-              to="/auctions/create"
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 font-semibold transition hover:bg-indigo-600"
-            >
-              <Plus size={18} />
-              Create Auction
-            </Link>
+            {canSubmitInventory && (
+              <Link
+                to="/seller/inventory"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 font-semibold transition hover:bg-indigo-600"
+              >
+                <Plus size={18} />
+                Submit Inventory
+              </Link>
+            )}
           </div>
         </div>
 
@@ -223,13 +228,15 @@ function MyAuctions() {
               You haven't created any auctions in this category yet.
             </p>
 
-            <Link
-              to="/auctions/create"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3 font-semibold transition hover:bg-indigo-600"
-            >
-              <Plus size={18} />
-              Create Your First Auction
-            </Link>
+            {canSubmitInventory && (
+              <Link
+                to="/seller/inventory"
+                className="mt-6 inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-6 py-3 font-semibold transition hover:bg-indigo-600"
+              >
+                <Plus size={18} />
+                Submit Product Inventory
+              </Link>
+            )}
           </div>
         ) : (
           <>

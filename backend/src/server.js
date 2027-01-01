@@ -155,14 +155,56 @@ const startServer = async () => {
     }
 
     await startNotificationConsumer();
-    await startAuctionClosingWorker();
+    await startAuctionClosingWorker({
+      onAuctionClosed: (result) => {
+        io.to(`auction:${result.auctionId}`).emit("auction:ended", {
+          auctionId: result.auctionId,
+          status: "ended",
+          winner: result.winnerId,
+          winningBid: result.winningBid,
+          totalBids: result.totalBids,
+          endTime: result.endTime,
+          simulated: result.simulated === true,
+        });
+      },
+    });
 
     startAuctionClosingOutbox();
     startPaymentOutbox();
-    startAuctionClosingScheduler();
+    startAuctionClosingScheduler({
+      onAuctionsActivated: (auctionIds) => {
+        auctionIds.forEach((auctionId) => {
+          io.to(`auction:${auctionId}`).emit("auction:status", {
+            auctionId,
+            status: "live",
+          });
+        });
+      },
+    });
 
     if (ENABLE_DEMO_AUTOMATION) {
-      startSimulatedBidScheduler();
+      startSimulatedBidScheduler({
+        onBidPlaced: (result) => {
+          io.to(`auction:${result.auctionId}`).emit("auction:bid:new", {
+            auctionId: result.auctionId,
+            simulated: true,
+            bid: {
+              _id: result.bidId,
+              amount: result.amount,
+              simulated: true,
+              bidder: {
+                _id: result.bidderId,
+                name: "Demo bidder",
+              },
+              createdAt: result.createdAt,
+            },
+            currentPrice: result.currentPrice,
+            totalBids: result.totalBids,
+            winner: result.bidderId,
+            endTime: result.endTime,
+          });
+        },
+      });
       startAuctionGenerationScheduler();
     }
 

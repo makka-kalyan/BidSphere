@@ -162,13 +162,6 @@ function Home() {
                   </Link>
                 )}
 
-                <Link
-                  to="/auctions/create"
-                  className="rounded-xl bg-indigo-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-600"
-                >
-                  Create Auction
-                </Link>
-
                 <div className="hidden text-right sm:block">
                   <p className="text-sm font-medium text-white">{user?.name}</p>
                   <p className="text-xs capitalize text-slate-400">

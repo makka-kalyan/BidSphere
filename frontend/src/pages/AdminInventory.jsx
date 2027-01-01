@@ -258,7 +258,7 @@ function AdminInventory() {
                         <h2 className="text-xl font-semibold">{item.title}</h2>
 
                         <p className="mt-1 text-xs capitalize text-slate-500">
-                          {item.category} Â· {item.condition}
+                          {item.category} · {item.condition}
                         </p>
                       </div>
 
@@ -295,7 +295,7 @@ function AdminInventory() {
                         <div key={label}>
                           <p className="text-xs text-slate-500">{label}</p>
                           <p className="mt-1 font-semibold">
-                            â‚¹{Number(value).toLocaleString("en-IN")}
+                            ₹{Number(value).toLocaleString("en-IN")}
                           </p>
                         </div>
                       ))}

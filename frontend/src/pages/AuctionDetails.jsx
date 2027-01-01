@@ -48,6 +48,9 @@ function AuctionDetails() {
 
   const [currentPrice, setCurrentPrice] = useState(null);
   const [totalBids, setTotalBids] = useState(null);
+  const [liveStatus, setLiveStatus] = useState(null);
+  const [liveWinner, setLiveWinner] = useState(undefined);
+  const [now, setNow] = useState(() => Date.now());
   const [bidHistory, setBidHistory] = useState([]);
   const [bidLoading, setBidLoading] = useState(false);
   const [pendingBidRequest, setPendingBidRequest] = useState(null);
@@ -100,9 +103,11 @@ function AuctionDetails() {
     };
   }, [id]);
 
+  const hasSelectedAuction = Boolean(selectedAuction);
+
   // Connect to the auction room and receive live bids.
   useEffect(() => {
-    if (!selectedAuction) return;
+    if (!hasSelectedAuction) return;
 
     let active = true;
 
@@ -115,6 +120,10 @@ function AuctionDetails() {
         if (response?.success) {
           setCurrentPrice(response.data.currentPrice);
           setTotalBids(response.data.totalBids);
+          setLiveStatus(response.data.status || null);
+          if (response.data.winner !== undefined) {
+            setLiveWinner(response.data.winner);
+          }
           setSocketConnected(true);
           setSocketError("");
         } else {
@@ -142,25 +151,68 @@ function AuctionDetails() {
     const handleNewBid = (data) => {
       if (!active || data.auctionId !== id) return;
 
+      const isSimulatedBid =
+        data.simulated === true || data.bid?.simulated === true;
+
       setCurrentPrice(data.currentPrice);
       setTotalBids(data.totalBids);
 
+      const normalizedBid = {
+        ...data.bid,
+        simulated: isSimulatedBid,
+        bidder: isSimulatedBid
+          ? {
+              _id: data.bid?.bidder?._id || null,
+              name: "Demo bidder",
+            }
+          : data.bid?.bidder,
+      };
+
       setBidHistory((previous) => [
-        data.bid,
-        ...previous.filter((bid) => bid._id !== data.bid._id),
+        normalizedBid,
+        ...previous.filter((bid) => bid._id !== normalizedBid._id),
       ]);
 
       setBidSuccess(
-        `${data.bid.bidder.name} placed a bid of ${formatPrice(data.bid.amount)}.`,
+        isSimulatedBid
+          ? `Demo bot placed a simulated bid of ${formatPrice(normalizedBid.amount)}.`
+          : `${normalizedBid.bidder?.name || "A buyer"} placed a bid of ${formatPrice(normalizedBid.amount)}.`,
       );
 
       setBidError("");
+    };
+
+    const handleAuctionStatus = (data) => {
+      if (!active || data.auctionId !== id) return;
+
+      if (data.status) {
+        setLiveStatus(data.status);
+      }
+    };
+
+    const handleAuctionEnded = (data) => {
+      if (!active || data.auctionId !== id) return;
+
+      setLiveStatus("ended");
+      setLiveWinner(data.winner || null);
+
+      if (typeof data.totalBids === "number") {
+        setTotalBids(data.totalBids);
+      }
+
+      if (typeof data.winningBid === "number") {
+        setCurrentPrice(data.winningBid);
+      }
+
+      dispatch(fetchAuctionById(id));
     };
 
     socket.on("connect", handleConnect);
     socket.on("disconnect", handleDisconnect);
     socket.on("connect_error", handleConnectError);
     socket.on("auction:bid:new", handleNewBid);
+    socket.on("auction:status", handleAuctionStatus);
+    socket.on("auction:ended", handleAuctionEnded);
 
     if (socket.connected) {
       joinAuction();
@@ -174,12 +226,42 @@ function AuctionDetails() {
       socket.off("disconnect", handleDisconnect);
       socket.off("connect_error", handleConnectError);
       socket.off("auction:bid:new", handleNewBid);
+      socket.off("auction:status", handleAuctionStatus);
+      socket.off("auction:ended", handleAuctionEnded);
 
       disconnectSocket();
     };
-  }, [id, selectedAuction]);
+  }, [id, hasSelectedAuction, dispatch]);
 
   const auction = selectedAuction;
+
+  const effectiveStatus = liveStatus || auction?.status;
+  const effectiveWinner =
+    liveWinner !== undefined ? liveWinner : auction?.winner;
+
+  const isActiveTimer =
+    effectiveStatus === "live" || effectiveStatus === "scheduled";
+
+  useEffect(() => {
+    if (!isActiveTimer || !auction?.endTime) return undefined;
+
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isActiveTimer, auction?.endTime]);
+
+  const formatCountdown = (endTime) => {
+    const diffMs = new Date(endTime).getTime() - now;
+    if (!Number.isFinite(diffMs) || diffMs <= 0) return "Closing...";
+    const totalSeconds = Math.floor(diffMs / 1000);
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
+    return `${minutes}m ${String(seconds).padStart(2, "0")}s`;
+  };
 
   const sellerId =
     auction?.seller?._id?.toString() || auction?.seller?.toString();
@@ -200,9 +282,9 @@ function AuctionDetails() {
     !isAdmin &&
     !isSeller &&
     !isSimulatedAuction &&
-    auction?.status === "live" &&
-    new Date() >= new Date(auction?.startTime) &&
-    new Date() < new Date(auction?.endTime);
+    effectiveStatus === "live" &&
+    new Date(now) >= new Date(auction?.startTime) &&
+    new Date(now) < new Date(auction?.endTime);
 
   // Remove legacy undefined description prefix.
   const auctionDescription =
@@ -374,12 +456,22 @@ function AuctionDetails() {
               </span>
 
               <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2 text-sm capitalize text-slate-300">
-                {auction.status}
+                {effectiveStatus}
               </span>
 
-              {isSimulatedAuction && (
-                <span className="rounded-full bg-amber-500/10 px-4 py-2 text-sm text-amber-300">
-                  Demo Auction
+              {isSimulatedAuction ? (
+                <span className="rounded-full border border-amber-400/30 bg-amber-500/15 px-4 py-2 text-sm font-bold tracking-wide text-amber-300">
+                  DEMO AUCTION
+                </span>
+              ) : (
+                <span className="rounded-full border border-emerald-400/30 bg-emerald-500/15 px-4 py-2 text-sm font-bold tracking-wide text-emerald-300">
+                  GENUINE AUCTION
+                </span>
+              )}
+
+              {isActiveTimer && auction.endTime && (
+                <span className="rounded-full border border-indigo-400/20 bg-indigo-500/10 px-4 py-2 text-sm font-semibold text-indigo-300">
+                  {formatCountdown(auction.endTime)}
                 </span>
               )}
 
@@ -583,9 +675,33 @@ function AuctionDetails() {
               <p className="mt-3 text-xs text-rose-300">{socketError}</p>
             )}
 
+            {effectiveStatus === "ended" && (
+              <div className="mt-6 rounded-2xl border border-white/10 bg-[#111827] p-6">
+                <h2 className="text-lg font-semibold">Auction Ended</h2>
+                <p className="mt-2 text-sm text-slate-400">
+                  {effectiveWinner
+                    ? isSimulatedAuction
+                      ? "This demo auction has ended. Winning bid was placed by a simulated demo bidder. No payment applies."
+                      : `Winner selected: ${
+                          typeof effectiveWinner === "object"
+                            ? effectiveWinner.name
+                            : userId && effectiveWinner.toString() === userId
+                              ? "You won this auction!"
+                              : "Winner confirmed"
+                        }`
+                    : "This auction ended without a winning bid."}
+                </p>
+              </div>
+            )}
+
             {!isSimulatedAuction && (
               <AuctionPayment
-                auction={auction}
+                auction={{
+                  ...auction,
+                  status: effectiveStatus,
+                  winner: effectiveWinner,
+                  currentPrice: currentPrice ?? auction.currentPrice,
+                }}
                 user={user}
                 isAuthenticated={isAuthenticated}
               />
@@ -611,33 +727,68 @@ function AuctionDetails() {
             </p>
           ) : (
             <div className="mt-6 space-y-3">
-              {bidHistory.map((bid) => (
-                <div
-                  key={bid._id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-white/5 bg-[#080d18] p-4 sm:flex-row sm:items-center"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="rounded-full bg-indigo-500/10 p-3">
-                      <User size={18} className="text-indigo-400" />
+              {bidHistory.map((bid) => {
+                const isBotBid = bid.simulated === true;
+
+                return (
+                  <div
+                    key={bid._id}
+                    className={`flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center ${
+                      isBotBid
+                        ? "border-amber-500/20 bg-amber-500/[0.04]"
+                        : "border-white/5 bg-[#080d18]"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`rounded-full p-3 ${
+                          isBotBid ? "bg-amber-500/15" : "bg-indigo-500/10"
+                        }`}
+                      >
+                        <User
+                          size={18}
+                          className={
+                            isBotBid ? "text-amber-400" : "text-indigo-400"
+                          }
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-semibold">
+                            {isBotBid
+                              ? "Demo bidder"
+                              : bid.bidder?.name || "Unknown bidder"}
+                          </p>
+
+                          {isBotBid ? (
+                            <span className="rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300">
+                              BOT / SIMULATED
+                            </span>
+                          ) : (
+                            <span className="rounded-full border border-emerald-400/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-emerald-300">
+                              GENUINE
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatDate(bid.createdAt)}
+                        </p>
+                      </div>
                     </div>
 
-                    <div>
-                      <p className="font-semibold">
-                        {bid.bidder?.name || "Unknown bidder"}
-                      </p>
-
-                      <p className="mt-1 text-xs text-slate-500">
-                        {formatDate(bid.createdAt)}
-                      </p>
+                    <div
+                      className={`flex items-center gap-2 font-bold ${
+                        isBotBid ? "text-amber-300" : "text-emerald-400"
+                      }`}
+                    >
+                      <TrendingUp size={17} />
+                      {formatPrice(bid.amount)}
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 font-bold text-emerald-400">
-                    <TrendingUp size={17} />
-                    {formatPrice(bid.amount)}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

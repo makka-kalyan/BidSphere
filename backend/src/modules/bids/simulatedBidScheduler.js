@@ -37,6 +37,7 @@ const LOCK_RENEW_SCRIPT = `
 let schedulerTimer = null;
 let isScanning = false;
 let isStopping = false;
+let onBidPlacedCallback = null;
 
 const getAuctionStateKey = (auctionId) => `${AUCTION_STATE_PREFIX}${auctionId}`;
 
@@ -196,6 +197,17 @@ const processAuction = async (auction, botIds) => {
       `Simulated bid processed: auction=${auctionId}, bidder=${state.bidderId}, amount=${result.amount}, idempotent=${result.idempotent === true}.`,
     );
 
+    if (result.idempotent !== true && typeof onBidPlacedCallback === "function") {
+      try {
+        onBidPlacedCallback(result);
+      } catch (emitError) {
+        console.error(
+          `Failed to broadcast simulated bid for auction ${auctionId}:`,
+          emitError.message,
+        );
+      }
+    }
+
     const nextState = createNextSchedule(state.participantIds, state.bidderId);
 
     await saveAuctionState(auctionId, nextState);
@@ -317,7 +329,7 @@ const scanLiveSimulatedAuctions = async () => {
   }
 };
 
-export const startSimulatedBidScheduler = () => {
+export const startSimulatedBidScheduler = ({ onBidPlaced = null } = {}) => {
   if (schedulerTimer) {
     console.log("Simulated bidding scheduler is already running.");
     return;
@@ -329,6 +341,7 @@ export const startSimulatedBidScheduler = () => {
     );
   }
 
+  onBidPlacedCallback = onBidPlaced;
   isStopping = false;
 
   console.log("Simulated bidding scheduler started.");
@@ -351,6 +364,8 @@ export const stopSimulatedBidScheduler = async () => {
   while (isScanning) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+
+  onBidPlacedCallback = null;
 
   console.log("Simulated bidding scheduler stopped.");
 };

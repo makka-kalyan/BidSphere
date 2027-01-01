@@ -17,6 +17,7 @@ let consumerTag = null;
 let isStopping = false;
 let startPromise = null;
 let stopPromise = null;
+let onAuctionClosedCallback = null;
 
 const inFlightJobs = new Set();
 
@@ -87,6 +88,17 @@ const processAuctionClosingJob = async (wrapper, message) => {
       console.log(`Auction is not due for closing yet: ${payload.auctionId}`);
     } else if (result.status === "closed") {
       console.log(`Auction closed successfully: ${payload.auctionId}`);
+
+      if (typeof onAuctionClosedCallback === "function") {
+        try {
+          onAuctionClosedCallback(result);
+        } catch (emitError) {
+          console.error(
+            `Failed to broadcast auction closure for ${payload.auctionId}:`,
+            emitError.message,
+          );
+        }
+      }
     } else {
       console.log(
         `Auction closing job completed with status '${result.status}': ${payload.auctionId}`,
@@ -135,7 +147,9 @@ const handleMessage = (wrapper, message) => {
   });
 };
 
-export const startAuctionClosingWorker = async () => {
+export const startAuctionClosingWorker = async ({
+  onAuctionClosed = null,
+} = {}) => {
   if (consumerTag) {
     return;
   }
@@ -147,6 +161,8 @@ export const startAuctionClosingWorker = async () => {
   if (startPromise) {
     return startPromise;
   }
+
+  onAuctionClosedCallback = onAuctionClosed;
 
   startPromise = (async () => {
     await setupAuctionClosingQueue();
@@ -201,6 +217,8 @@ export const stopAuctionClosingWorker = async () => {
     await wrapper.cancel(activeConsumerTag);
 
     await Promise.all([...inFlightJobs]);
+
+    onAuctionClosedCallback = null;
 
     console.log("Auction closing worker stopped.");
   })();

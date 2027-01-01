@@ -32,6 +32,7 @@ const LOCK_RENEW_SCRIPT = `
 let schedulerTimer = null;
 let isScanning = false;
 let isStopping = false;
+let onAuctionsActivatedCallback = null;
 
 const releaseJobLock = async (key, token) => {
   if (!redisClient.isReady) {
@@ -45,7 +46,10 @@ const releaseJobLock = async (key, token) => {
 };
 
 // Activate scheduled auctions whose start time has arrived.
-const activateScheduledAuctions = async (now) => {
+export const activateScheduledAuctions = async (
+  now,
+  onActivated = onAuctionsActivatedCallback,
+) => {
   const scheduledAuctions = await Auction.find({
     status: "scheduled",
     startTime: { $lte: now },
@@ -60,25 +64,52 @@ const activateScheduledAuctions = async (now) => {
     return 0;
   }
 
-  const operations = scheduledAuctions.map((auction) => ({
-    updateOne: {
-      filter: {
-        _id: auction._id,
-        status: "scheduled",
-        startTime: { $lte: now },
-        endTime: { $gt: now },
-      },
-      update: {
-        $set: { status: "live" },
-      },
-    },
-  }));
+  const updateResults = await Promise.allSettled(
+    scheduledAuctions.map(async (auction) => {
+      const updateResult = await Auction.updateOne(
+        {
+          _id: auction._id,
+          status: "scheduled",
+          startTime: { $lte: now },
+          endTime: { $gt: now },
+        },
+        {
+          $set: { status: "live" },
+        },
+      );
 
-  const result = await Auction.bulkWrite(operations, {
-    ordered: false,
-  });
+      return {
+        auctionId: auction._id.toString(),
+        modifiedCount: updateResult?.modifiedCount || 0,
+      };
+    }),
+  );
 
-  return result.modifiedCount;
+  const activatedIds = [];
+
+  for (const outcome of updateResults) {
+    if (outcome.status === "fulfilled" && outcome.value.modifiedCount === 1) {
+      activatedIds.push(outcome.value.auctionId);
+    } else if (outcome.status === "rejected") {
+      console.error(
+        "Failed to activate scheduled auction:",
+        outcome.reason?.message || outcome.reason,
+      );
+    }
+  }
+
+  if (activatedIds.length > 0 && typeof onActivated === "function") {
+    try {
+      onActivated(activatedIds);
+    } catch (emitError) {
+      console.error(
+        "Failed to broadcast auction activation:",
+        emitError.message,
+      );
+    }
+  }
+
+  return activatedIds.length;
 };
 
 const publishJobWithLock = async (auctionId) => {
@@ -245,7 +276,9 @@ const scanExpiredAuctions = async () => {
   }
 };
 
-export const startAuctionClosingScheduler = () => {
+export const startAuctionClosingScheduler = ({
+  onAuctionsActivated = null,
+} = {}) => {
   if (schedulerTimer) {
     console.log("Auction closing scheduler is already running.");
     return;
@@ -257,6 +290,7 @@ export const startAuctionClosingScheduler = () => {
     );
   }
 
+  onAuctionsActivatedCallback = onAuctionsActivated;
   isStopping = false;
 
   console.log("Auction closing scheduler started.");
@@ -280,6 +314,8 @@ export const stopAuctionClosingScheduler = async () => {
   while (isScanning) {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+
+  onAuctionsActivatedCallback = null;
 
   console.log("Auction closing scheduler stopped.");
 };

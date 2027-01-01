@@ -126,19 +126,23 @@ function Dashboard() {
     {
       title: "Active Auctions",
       value: dashboard?.stats?.activeAuctions ?? 0,
-      description: "Auctions currently running",
+      description:
+        dashboard?.stats?.activeGenuineAuctions != null &&
+        dashboard?.stats?.activeDemoAuctions != null
+          ? `${dashboard.stats.activeGenuineAuctions} genuine · ${dashboard.stats.activeDemoAuctions} demo`
+          : "Auctions currently running",
       icon: Gavel,
     },
     {
       title: "My Bids",
       value: dashboard?.stats?.myBids ?? 0,
-      description: "Total bids placed",
+      description: "Genuine bids placed",
       icon: Activity,
     },
     {
       title: "Won Auctions",
       value: dashboard?.stats?.wonAuctions ?? 0,
-      description: "Auctions you have won",
+      description: "Genuine auctions won",
       icon: Trophy,
     },
     {
@@ -211,13 +215,25 @@ function Dashboard() {
               Refresh
             </button>
 
-            <Link
-              to="/auctions/create"
-              className="flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 font-semibold transition hover:bg-indigo-600"
-            >
-              <Plus size={19} />
-              Create Auction
-            </Link>
+            {user?.role === "seller" && (
+              <Link
+                to="/seller/inventory"
+                className="flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 font-semibold transition hover:bg-indigo-600"
+              >
+                <Plus size={19} />
+                Submit Inventory
+              </Link>
+            )}
+
+            {user?.role === "admin" && (
+              <Link
+                to="/admin/inventory"
+                className="flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-3 font-semibold text-[#1a1303] transition hover:bg-amber-400"
+              >
+                <ShieldCheck size={19} />
+                Review Inventory
+              </Link>
+            )}
           </div>
         </div>
 

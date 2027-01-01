@@ -66,6 +66,7 @@ const placeSimulatedBid = async ({ auctionId, bidderId, requestId }) => {
           amount: existingBid.amount,
           currentPrice: currentAuction?.currentPrice ?? existingBid.amount,
           totalBids: currentAuction?.totalBids ?? 0,
+          createdAt: existingBid.createdAt,
           simulated: true,
           idempotent: true,
         };
@@ -184,6 +185,8 @@ const placeSimulatedBid = async ({ auctionId, bidderId, requestId }) => {
         amount: createdBid.amount,
         currentPrice: updatedAuction.currentPrice,
         totalBids: updatedAuction.totalBids,
+        endTime: updatedAuction.endTime,
+        createdAt: createdBid.createdAt,
         simulated: true,
         idempotent: false,
       };
