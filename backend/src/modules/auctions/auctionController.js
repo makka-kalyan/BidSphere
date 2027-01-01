@@ -30,50 +30,13 @@ const EDITABLE_FIELDS = [
   "endTime",
 ];
 
-// Create Auction
-const createAuction = async (req, res, next) => {
-  try {
-    const {
-      title,
-      description,
-      category,
-      images = [],
-      startingPrice,
-      reservePrice,
-      bidIncrement = 10,
-      condition = "used",
-      startTime,
-      endTime,
-    } = req.body;
-
-    const start = new Date(startTime);
-    const end = new Date(endTime);
-
-    const auction = await Auction.create({
-      title: title.trim(),
-      description: description.trim(),
-      category,
-      images,
-      startingPrice,
-      currentPrice: startingPrice,
-      reservePrice,
-      bidIncrement,
-      condition,
-      currency: "INR",
-      seller: req.user._id,
-      startTime: start,
-      endTime: end,
-      status: start > new Date() ? "scheduled" : "live",
-    });
-
-    return res.status(201).json({
-      success: true,
-      message: "Auction created successfully.",
-      data: { auction },
-    });
-  } catch (error) {
-    next(error);
-  }
+// Create Auction (Disabled: all genuine auctions require approved SellerInventory)
+const createAuction = async (req, res) => {
+  return res.status(403).json({
+    success: false,
+    message:
+      "Direct auction creation is disabled. All genuine auctions must be created from approved Seller Inventory via the admin approval workflow.",
+  });
 };
 
 // Get All Auctions
@@ -121,7 +84,17 @@ const getAllAuctions = async (req, res, next) => {
     const filter = {};
 
     if (category) filter.category = category;
-    if (status) filter.status = status;
+
+    if (status) {
+      filter.status = status;
+
+      if (status === "live") {
+        filter.endTime = { $gt: new Date() };
+      }
+    } else {
+      filter.status = { $in: ["scheduled", "live"] };
+      filter.endTime = { $gt: new Date() };
+    }
 
     if (search) {
       if (typeof search !== "string" || search.trim().length > 100) {
@@ -515,7 +488,7 @@ const updateAuction = async (req, res, next) => {
   }
 };
 
-// Delete Auction
+// Delete Auction (Soft Cancel)
 const deleteAuction = async (req, res, next) => {
   try {
     const { id } = req.params;
@@ -527,40 +500,53 @@ const deleteAuction = async (req, res, next) => {
       });
     }
 
-    const auction = await Auction.findOne({
-      _id: id,
-      seller: req.user._id,
-    });
+    const cancelledAuction = await Auction.findOneAndUpdate(
+      {
+        _id: id,
+        seller: req.user._id,
+        status: "scheduled",
+        totalBids: 0,
+      },
+      {
+        $set: {
+          status: "cancelled",
+        },
+      },
+      {
+        returnDocument: "after",
+        runValidators: true,
+      },
+    );
 
-    if (!auction) {
-      const existingAuction = await Auction.exists({ _id: id });
+    if (!cancelledAuction) {
+      const existingAuction = await Auction.findById(id).select(
+        "seller status totalBids",
+      );
 
-      return res.status(existingAuction ? 403 : 404).json({
-        success: false,
-        message: existingAuction
-          ? "You are not allowed to delete this auction."
-          : "Auction not found.",
-      });
-    }
+      if (!existingAuction) {
+        return res.status(404).json({
+          success: false,
+          message: "Auction not found.",
+        });
+      }
 
-    const deletedAuction = await Auction.findOneAndDelete({
-      _id: id,
-      seller: req.user._id,
-      status: "scheduled",
-      totalBids: 0,
-    });
+      if (String(existingAuction.seller) !== String(req.user._id)) {
+        return res.status(403).json({
+          success: false,
+          message: "You are not allowed to cancel this auction.",
+        });
+      }
 
-    if (!deletedAuction) {
       return res.status(409).json({
         success: false,
-        message:
-          "Auction can no longer be deleted. It may have started or received a bid.",
+        message: "Only scheduled auctions with no bids can be cancelled.",
       });
     }
 
     return res.status(200).json({
       success: true,
-      message: "Auction deleted successfully.",
+      message: "Auction cancelled successfully. Record preserved.",
+      data: { auction: cancelledAuction },
     });
   } catch (error) {
     next(error);
